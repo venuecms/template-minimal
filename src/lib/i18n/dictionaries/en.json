@@ -69,6 +69,7 @@
     "show_password": "Show password",
     "hide_password": "Hide password",
     "close": "Close",
+    "loading": "Loading…",
     "forgot_password": "Forgotten your password?",
     "no_account": "Don’t have an account?",
     "have_account": "Already have an account?",

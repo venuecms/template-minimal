@@ -111,9 +111,9 @@ describe("signIn", () => {
   });
 
   it("returns a failure rather than throwing when the request never lands", async () => {
-    // These run inside `startTransition`, so a rejected fetch escaping as a
-    // throw would reach the nearest error boundary and take the page down
-    // instead of putting a message in the dialog.
+    // A dropped connection is one of the three outcomes the form renders, and
+    // the mutation above this reserves its error state for an API that refused.
+    // Rejecting here would make the two indistinguishable.
     mockOffline();
 
     const result = await signIn("sample", {

@@ -70,6 +70,39 @@ const mockApi = (handler: (url: string) => Response = respond) => {
 const meRequests = () => requestedUrls.filter((url) => url.includes("/me"));
 
 /**
+ * Leaves the nav's session read open, the way a page still loading does, and
+ * hands back a `resolve` per `me` request so a test can choose which answer
+ * lands first. Everything else answers as a successful sign-in.
+ *
+ * `navRead` swallows its own rejection: cancelling that request is how the
+ * mutation stops it answering for the sign-in, and an unhandled rejection from
+ * a request the app deliberately abandons would fail the run.
+ */
+const withSessionReadInFlight = () => {
+  const meResponses: Array<(response: Response) => void> = [];
+
+  requestedUrls = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      requestedUrls.push(url);
+
+      if (url.includes("/public/me")) {
+        return new Promise<Response>((resolve) => meResponses.push(resolve));
+      }
+
+      return Promise.resolve(json({ session: {}, user: { id: "user-id" } }));
+    }),
+  );
+
+  const navRead = queryClient
+    .fetchQuery(accountQueryOptions(SITE))
+    .catch(() => null);
+
+  return { navRead, meResponses };
+};
+
+/**
  * The app's own caching, since these tests are about whether a cached answer is
  * allowed to stand in for a fresh one — with a zero stale time nothing here
  * would mean anything.
@@ -219,6 +252,55 @@ describe("credentialsMutationOptions", () => {
 
     expect(order[0]).toBe("dialog closed");
     expect(order).toContain("nav");
+  });
+
+  it("confirms a login with a read of its own, not one already in flight", async () => {
+    // The nav's `me` read is often still outstanding when a visitor submits the
+    // form. Asking the cache would be handed that request — sent before the
+    // cookie existed — and the signed-out answer it comes back with would
+    // report a working login as a session that did not stick.
+    const { navRead, meResponses } = withSessionReadInFlight();
+
+    const view = runMutation(
+      queryClient,
+      credentialsMutationOptions(queryClient, SITE),
+      { mode: "login" as const, credentials },
+    );
+
+    // Lets the sign-in POST resolve, so its confirmation read goes out.
+    await flushNotifications();
+
+    expect(meResponses).toHaveLength(2);
+
+    meResponses[0](json({ records: [] }));
+    meResponses[1](json({ records: [ada] }));
+
+    await expect(view).resolves.toEqual({ kind: "close" });
+    expect(queryClient.getQueryData(accountQueryKey(SITE))).toEqual(ada);
+    await navRead;
+  });
+
+  it("keeps the confirmed session when the nav's earlier read lands after it", async () => {
+    // Same two requests the other way round: the stale one answers last. Left
+    // to settle into the cache it would overwrite the session just confirmed,
+    // and the nav would show a visitor who had just logged in as signed out.
+    const { navRead, meResponses } = withSessionReadInFlight();
+
+    const view = runMutation(
+      queryClient,
+      credentialsMutationOptions(queryClient, SITE),
+      { mode: "login" as const, credentials },
+    );
+    await flushNotifications();
+
+    meResponses[1](json({ records: [ada] }));
+    await expect(view).resolves.toEqual({ kind: "close" });
+
+    meResponses[0](json({ records: [] }));
+    await flushNotifications();
+
+    expect(queryClient.getQueryData(accountQueryKey(SITE))).toEqual(ada);
+    await navRead;
   });
 
   it("reports a login whose session did not stick rather than closing", async () => {

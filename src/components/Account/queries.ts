@@ -52,6 +52,28 @@ export type CredentialsVariables = {
 };
 
 /**
+ * Reads `me` with the cookie a sign-in just set, and leaves the answer in the
+ * cache for the nav.
+ *
+ * Deliberately a bare read rather than `fetchQuery`: React Query hands a second
+ * caller the request a query already has in flight, which here would be the
+ * nav's own — sent before the cookie existed, so it answers signed out and a
+ * working login gets reported as a session that did not stick. Cancelling that
+ * request first is also what stops its stale answer landing on top of the
+ * session written here.
+ */
+const confirmSession = async (queryClient: QueryClient, siteKey: string) => {
+  const queryKey = accountQueryKey(siteKey);
+
+  await queryClient.cancelQueries({ queryKey });
+
+  const account = await getAccount(siteKey);
+  queryClient.setQueryData(queryKey, account);
+
+  return account;
+};
+
+/**
  * Logging in or signing up, resolved all the way to what the form should show.
  *
  * The three-way outcome is the mutation's data rather than a rejection: two of
@@ -71,16 +93,11 @@ export const credentialsMutationOptions = (
     const outcome = await submitCredentials(mode, siteKey, credentials);
 
     // A 200 says the API set the session cookie, not that the browser kept it,
-    // so a sign-in is only believed once `me` reports it. `staleTime: 0` is the
-    // whole point: what is cached at this moment is the signed-out answer this
-    // page loaded with, which is exactly the one that must not be reused. The
-    // read doubles as the cache update, so the nav needs no second request.
+    // so a sign-in is only believed once `me` reports it. That read doubles as
+    // the cache update, so the nav needs no second request.
     const hasSession =
       outcome.kind === "signed-in"
-        ? !!(await queryClient.fetchQuery({
-            ...accountQueryOptions(siteKey),
-            staleTime: 0,
-          }))
+        ? !!(await confirmSession(queryClient, siteKey))
         : false;
 
     return resolveSubmit(outcome, hasSession);

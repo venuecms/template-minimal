@@ -75,8 +75,14 @@ export const AccountButton = ({ className }: { className?: string }) => {
             <Dialog.Description className="sr-only">{title}</Dialog.Description>
 
             {/* Same reason the label waits: opening before `me` answers would
-                show the log-in form to someone already signed in. */}
-            {isLoading ? null : account ? (
+                show the log-in form to someone already signed in. Saying so
+                beats an empty dialog, which on a slow connection reads as a
+                log-in screen that failed to render. */}
+            {isLoading ? (
+              <p className="py-4 text-sm" role="status">
+                {t("loading")}
+              </p>
+            ) : account ? (
               <AccountMenu onSignedOut={() => setOpen(false)} />
             ) : mode === "reset" ? (
               <ResetPasswordForm onBack={() => setMode("login")} />

@@ -92,9 +92,9 @@ const postJson = async <TData>(
   body?: Credentials,
 ): Promise<AuthResult<TData>> => {
   // A dropped connection or an unparseable body has to come back as a result
-  // the form can render. These calls run inside `startTransition`, where a throw
-  // would escape to the nearest error boundary and take the page down rather
-  // than the dialog.
+  // the form can render, which is why nothing here rejects: the mutation that
+  // wraps these keeps its error state for an API that refused, and a thrown
+  // network failure would be indistinguishable from one.
   try {
     const response = await fetch(url, {
       method: "POST",

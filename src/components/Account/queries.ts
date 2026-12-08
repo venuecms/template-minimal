@@ -53,7 +53,7 @@ export type CredentialsVariables = {
 
 /**
  * Reads `me` with the cookie a sign-in just set, and leaves the answer in the
- * cache for the nav.
+ * cache for the nav. Resolves to whether the visitor has a session.
  *
  * Deliberately a bare read rather than `fetchQuery`: React Query hands a second
  * caller the request a query already has in flight, which here would be the
@@ -67,10 +67,20 @@ const confirmSession = async (queryClient: QueryClient, siteKey: string) => {
 
   await queryClient.cancelQueries({ queryKey });
 
-  const account = await getAccount(siteKey);
-  queryClient.setQueryData(queryKey, account);
+  try {
+    const account = await getAccount(siteKey);
+    queryClient.setQueryData(queryKey, account);
 
-  return account;
+    return !!account;
+  } catch {
+    // A read that did not get through says nothing about whether the cookie
+    // stuck, and the API answered 200 — so take the sign-in at its word rather
+    // than telling the visitor their browser refused it. Nothing is written
+    // here: the nav's own query refetches and settles it either way.
+    await queryClient.invalidateQueries({ queryKey });
+
+    return true;
+  }
 };
 
 /**
@@ -97,7 +107,7 @@ export const credentialsMutationOptions = (
     // the cache update, so the nav needs no second request.
     const hasSession =
       outcome.kind === "signed-in"
-        ? !!(await confirmSession(queryClient, siteKey))
+        ? await confirmSession(queryClient, siteKey)
         : false;
 
     return resolveSubmit(outcome, hasSession);

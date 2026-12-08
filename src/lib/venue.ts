@@ -7,6 +7,10 @@
  * its reset emails there too; a link back to production carries a token that
  * origin has never seen. `NEXT_PUBLIC_` because the reset request is made from
  * the browser, so the value has to survive into the client bundle.
+ *
+ * Both uses append a path, so a trailing slash in the override is dropped
+ * rather than left to produce `//api/...` — which the API answers with a 404.
  */
-export const VENUE_APP_URL =
-  process.env.NEXT_PUBLIC_VENUE_APP_URL || "https://app.venuecms.com";
+export const VENUE_APP_URL = (
+  process.env.NEXT_PUBLIC_VENUE_APP_URL || "https://app.venuecms.com"
+).replace(/\/+$/, "");

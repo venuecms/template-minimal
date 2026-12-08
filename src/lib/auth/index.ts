@@ -134,37 +134,40 @@ export const signOut = (siteKey: string) =>
  *
  * On v1 because v2 has no `me`; it answers 200 with an empty `records` rather
  * than a 401, so an empty list is the signed-out signal.
+ *
+ * The one call here that rejects rather than reporting a failure, because this
+ * is the one whose two outcomes are not interchangeable: a null that meant "the
+ * read did not get through" would be acted on as "nobody is signed in", and a
+ * sign-in that could not be confirmed would be shown to the visitor as a
+ * browser that refused the cookie. Callers decide what an unanswered question
+ * means; this only answers the ones it can.
  */
 export const getAccount = async (siteKey: string): Promise<Account | null> => {
-  try {
-    const response = await fetch(
-      `/api/v1/${encodeURIComponent(siteKey)}/public/me`,
-      // Whose session this is depends on a cookie, so a cached copy could
-      // report the previous visitor — including after they signed out.
-      { cache: "no-store" },
-    );
+  const response = await fetch(
+    `/api/v1/${encodeURIComponent(siteKey)}/public/me`,
+    // Whose session this is depends on a cookie, so a cached copy could
+    // report the previous visitor — including after they signed out.
+    { cache: "no-store" },
+  );
 
-    if (!response.ok) {
-      return null;
-    }
-
-    const body: unknown = await response.json().catch(() => null);
-
-    if (
-      typeof body !== "object" ||
-      body === null ||
-      !("records" in body) ||
-      !Array.isArray(body.records)
-    ) {
-      return null;
-    }
-
-    const [account] = body.records;
-
-    return toAccount(account);
-  } catch {
-    return null;
+  if (!response.ok) {
+    throw new Error(`Session lookup failed with ${response.status}`);
   }
+
+  const body: unknown = await response.json();
+
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("records" in body) ||
+    !Array.isArray(body.records)
+  ) {
+    throw new Error("Session lookup answered with an unrecognised body");
+  }
+
+  const [account] = body.records;
+
+  return toAccount(account);
 };
 
 /**

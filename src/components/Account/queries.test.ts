@@ -317,6 +317,28 @@ describe("credentialsMutationOptions", () => {
     });
   });
 
+  it("takes a sign-in at its word when the confirmation read does not get through", async () => {
+    // The API answered 200, so it set the cookie; a `me` that fails on the way
+    // back proves nothing either way. "Check whether your browser is blocking
+    // cookies" would be a guess, and the one it makes is wrong.
+    mockApi((url) =>
+      url.includes("/public/me")
+        ? json({ error: "bad gateway" }, 502)
+        : json({ session: {}, user: { id: "user-id" } }),
+    );
+
+    const view = await runMutation(
+      queryClient,
+      credentialsMutationOptions(queryClient, SITE),
+      { mode: "login" as const, credentials },
+    );
+
+    expect(view).toEqual({ kind: "close" });
+    // And nothing is claimed about the session, so the nav's own read settles
+    // it rather than inheriting the guess.
+    expect(queryClient.getQueryData(accountQueryKey(SITE))).toBeUndefined();
+  });
+
   it("passes a rejection back without going near the session", async () => {
     mockApi((url) =>
       url.includes("/public/me")

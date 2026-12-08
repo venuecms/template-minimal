@@ -29,8 +29,12 @@ export const AccountButton = ({ className }: { className?: string }) => {
   const handleOpenChange = (isOpen: boolean) => {
     setOpen(isOpen);
     // Reopening should always start from log in rather than wherever the last
-    // visit left off.
-    if (!isOpen) {
+    // visit left off — on the way in rather than the way out, because Radix
+    // fires `onOpenChange` for its own dismissals only. A reset on the way out
+    // would be skipped by the forms below, which close the dialog by setting
+    // the controlled prop, and sign up → sign out → reopen would land back on
+    // the sign-up form.
+    if (isOpen) {
       setMode("login");
     }
   };

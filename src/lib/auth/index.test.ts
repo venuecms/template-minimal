@@ -216,10 +216,21 @@ describe("getAccount", () => {
     expect(await getAccount("sample")).toBeNull();
   });
 
-  it("reports no account when the request fails", async () => {
+  it("rejects rather than reporting no account when the request fails", async () => {
+    // Unlike the calls above, this one's failure is not an answer: reported as
+    // a null it would be acted on as a visitor who is signed out, and a
+    // sign-in confirmed against it would be shown as a refused cookie.
     mockFetch(jsonResponse({ error: "boom" }, 500));
 
-    expect(await getAccount("sample")).toBeNull();
+    await expect(getAccount("sample")).rejects.toThrow("500");
+  });
+
+  it("rejects when the endpoint answers with something unrecognisable", async () => {
+    // Same reason: a body with no `records` in it says nothing about whether
+    // this visitor has a session.
+    mockFetch(jsonResponse({ unexpected: true }));
+
+    await expect(getAccount("sample")).rejects.toThrow();
   });
 
   it("defaults roles so callers can list them unconditionally", async () => {
@@ -239,10 +250,10 @@ describe("getAccount", () => {
     });
   });
 
-  it("reports no account rather than throwing when the request never lands", async () => {
+  it("rejects when the request never lands", async () => {
     mockOffline();
 
-    expect(await getAccount("sample")).toBeNull();
+    await expect(getAccount("sample")).rejects.toThrow();
   });
 
   it("does not let a cached copy answer for the session", async () => {

@@ -79,6 +79,6 @@
     "confirm_email": "Kolla din e-post för att bekräfta ditt konto.",
     "signout_failed": "Kunde inte logga ut. Försök igen.",
     "request_failed": "Något gick fel. Försök igen.",
-    "session_failed": "Inloggad, men sessionen kunde inte sparas. Kontrollera om din webbläsare blockerar cookies."
+    "session_failed": "Den här webbplatsen kunde inte bekräfta kontot. Kontrollera att din webbläsare tillåter cookies och att kontot hör till den här webbplatsen."
   }
 }

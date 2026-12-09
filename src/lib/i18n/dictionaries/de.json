@@ -79,6 +79,6 @@
     "confirm_email": "Prüfe deine E-Mails, um dein Konto zu bestätigen.",
     "signout_failed": "Abmelden fehlgeschlagen. Bitte versuche es erneut.",
     "request_failed": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
-    "session_failed": "Angemeldet, aber die Sitzung konnte nicht gespeichert werden. Prüfe, ob dein Browser Cookies blockiert."
+    "session_failed": "Diese Website konnte das Konto nicht bestätigen. Prüfe, ob dein Browser Cookies erlaubt und ob das Konto zu dieser Website gehört."
   }
 }

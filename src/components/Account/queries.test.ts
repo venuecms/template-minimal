@@ -339,6 +339,33 @@ describe("credentialsMutationOptions", () => {
     expect(queryClient.getQueryData(accountQueryKey(SITE))).toBeUndefined();
   });
 
+  it("drops the cookie behind a sign-in this site cannot see", async () => {
+    // VenueCMS accounts are shared across every site it hosts, so signing in
+    // with one that has no record here answers 200 and sets a cookie while `me`
+    // reports nobody. Left in place that cookie is a live session the nav
+    // cannot see and the dialog offers no way to sign out of.
+    const view = await runMutation(
+      queryClient,
+      credentialsMutationOptions(queryClient, SITE),
+      { mode: "login" as const, credentials },
+    );
+
+    expect(view).toEqual({ kind: "error", message: { key: "session_failed" } });
+    expect(requestedUrls).toContain(`/api/v2/${SITE}/public/auth/signout`);
+  });
+
+  it("leaves a confirmed session alone", async () => {
+    signedIn = true;
+
+    await runMutation(
+      queryClient,
+      credentialsMutationOptions(queryClient, SITE),
+      { mode: "login" as const, credentials },
+    );
+
+    expect(requestedUrls).not.toContain(`/api/v2/${SITE}/public/auth/signout`);
+  });
+
   it("passes a rejection back without going near the session", async () => {
     mockApi((url) =>
       url.includes("/public/me")
@@ -420,6 +447,29 @@ describe("signOutMutationOptions", () => {
 
     expect(order[0]).toBe("dialog closed");
     expect(order).toContain("nav");
+  });
+
+  it("is not undone by a session read that was already in flight", async () => {
+    // That read was sent while the session was still live, and React Query
+    // writes whatever a request resolves with regardless of what reached the
+    // cache meanwhile — so its answer would put the departed visitor's name
+    // back in the nav.
+    signedIn = true;
+    const { navRead, meResponses } = withSessionReadInFlight();
+
+    await runMutation(
+      queryClient,
+      signOutMutationOptions(queryClient, SITE),
+      undefined,
+    );
+
+    expect(queryClient.getQueryData(accountQueryKey(SITE))).toBeNull();
+
+    meResponses[0](json({ records: [ada] }));
+    await flushNotifications();
+
+    expect(queryClient.getQueryData(accountQueryKey(SITE))).toBeNull();
+    await navRead;
   });
 
   it("rejects and keeps the visitor signed in when the API refuses", async () => {

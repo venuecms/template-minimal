@@ -79,6 +79,6 @@
     "confirm_email": "Check your email to confirm your account.",
     "signout_failed": "Could not sign out. Please try again.",
     "request_failed": "Something went wrong. Please try again.",
-    "session_failed": "Signed in, but the session could not be kept. Check whether your browser is blocking cookies."
+    "session_failed": "This site could not confirm the account. Check that your browser allows cookies, and that the account belongs to this site."
   }
 }

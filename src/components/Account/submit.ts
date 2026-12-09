@@ -57,10 +57,11 @@ export type SubmitView =
  * Turns a submit outcome into what the form does, given whether re-reading the
  * session actually found one.
  *
- * `hasSession` is the point of this: a 200 means the API set the cookie, not
- * that the browser kept it. Closing the dialog on a sign-in whose cookie was
- * blocked would drop the visitor back on a nav that still says "Log in" with
- * nothing said about why.
+ * `hasSession` is the point of this: a 200 means the API signed someone in, not
+ * that this site can see them. Closing the dialog without one would drop the
+ * visitor back on a nav that still says "Log in" with nothing said about why —
+ * which happens both when the browser refused the cookie and when the account
+ * is one of the API's but has no record on this site.
  */
 export const resolveSubmit = (
   outcome: SubmitOutcome,

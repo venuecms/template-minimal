@@ -79,6 +79,6 @@
     "confirm_email": "Tjek din e-mail for at bekræfte din konto.",
     "signout_failed": "Kunne ikke logge ud. Prøv igen.",
     "request_failed": "Noget gik galt. Prøv igen.",
-    "session_failed": "Logget ind, men sessionen kunne ikke gemmes. Tjek, om din browser blokerer cookies."
+    "session_failed": "Dette website kunne ikke bekræfte kontoen. Tjek, at din browser tillader cookies, og at kontoen hører til dette website."
   }
 }

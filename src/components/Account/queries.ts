@@ -15,6 +15,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import {
+  type Account,
   type Credentials,
   getAccount,
   requestPasswordReset,
@@ -67,20 +68,34 @@ const confirmSession = async (queryClient: QueryClient, siteKey: string) => {
 
   await queryClient.cancelQueries({ queryKey });
 
-  try {
-    const account = await getAccount(siteKey);
-    queryClient.setQueryData(queryKey, account);
+  let account: Account | null;
 
-    return !!account;
+  try {
+    account = await getAccount(siteKey);
   } catch {
     // A read that did not get through says nothing about whether the cookie
     // stuck, and the API answered 200 — so take the sign-in at its word rather
     // than telling the visitor their browser refused it. Nothing is written
-    // here: the nav's own query refetches and settles it either way.
-    await queryClient.invalidateQueries({ queryKey });
+    // here: the nav's own query refetches and settles it either way. Not
+    // awaited, because that refetch carries React Query's retry backoff and
+    // the form would sit disabled through all of it.
+    void queryClient.invalidateQueries({ queryKey });
 
     return true;
   }
+
+  queryClient.setQueryData(queryKey, account);
+
+  if (!account) {
+    // Either the browser refused the cookie, or it kept one this site cannot
+    // use: VenueCMS accounts are shared across every site it hosts, and signing
+    // in with one that has no record here succeeds while `me` reports nobody.
+    // Clearing it covers both — otherwise that second visitor is left holding a
+    // live session the nav cannot see and the dialog offers no way to drop.
+    await signOut(siteKey);
+  }
+
+  return !!account;
 };
 
 /**
@@ -129,6 +144,12 @@ export const signOutMutationOptions = (
     if (!result.ok) {
       throw new Error(result.error ?? "Sign out failed");
     }
+
+    // Same hazard the sign-in guards against, from the other direction: a `me`
+    // read in flight was sent while the session was still live, and React Query
+    // writes whatever a request resolves with regardless of what reached the
+    // cache meanwhile — so it would put the signed-out visitor's name back.
+    await queryClient.cancelQueries({ queryKey: accountQueryKey(siteKey) });
 
     return result.data;
   },

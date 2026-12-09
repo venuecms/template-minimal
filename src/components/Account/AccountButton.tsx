@@ -10,9 +10,8 @@ import { cn } from "@/lib/utils";
 import { AccountMenu } from "./AccountMenu";
 import { CredentialsForm } from "./CredentialsForm";
 import { ResetPasswordForm } from "./ResetPasswordForm";
+import { type Mode, dialogTitle, readLabel, triggerLabel } from "./labels";
 import { useAccount } from "./provider";
-
-type Mode = "login" | "signup" | "reset";
 
 /**
  * The nav's account control: the trigger plus the dialog behind it. Which of
@@ -39,17 +38,9 @@ export const AccountButton = ({ className }: { className?: string }) => {
     }
   };
 
-  // An account signed up with only an email has no name to show yet, so fall
-  // back to the generic label rather than an empty button and a blank title.
-  const accountLabel = account ? account.name || t("account") : null;
-
-  const title =
-    accountLabel ??
-    (mode === "signup"
-      ? t("signup")
-      : mode === "reset"
-        ? t("reset_password")
-        : t("login"));
+  // Both derived next door, where which state wins is pinned.
+  const trigger = readLabel(triggerLabel({ account, isLoading }), t);
+  const title = readLabel(dialogTitle({ account, isLoading, mode }), t);
 
   return (
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
@@ -58,11 +49,18 @@ export const AccountButton = ({ className }: { className?: string }) => {
       >
         <UserIcon className="size-6" aria-hidden="true" />
         {/* The label names the button rather than an aria-label overriding it,
-            so what a screen reader announces matches what is on screen. Until
-            the session is known it stays generic and unseen: rendering "Log in"
-            first would flash the wrong state at someone already signed in. */}
-        <span className={cn("sr-only", !isLoading && "sm:not-sr-only")}>
-          {isLoading ? t("account") : (accountLabel ?? t("login"))}
+            so what a screen reader announces matches what is on screen. It
+            stays unseen until the session is known, and is truncated once shown
+            because it is whatever the account is named — which after a signup
+            here is an email address, long enough to push the nav's own items
+            off the row. */}
+        <span
+          className={cn(
+            "sr-only",
+            !isLoading && "sm:not-sr-only sm:max-w-40 sm:truncate",
+          )}
+        >
+          {trigger}
         </span>
       </Dialog.Trigger>
 

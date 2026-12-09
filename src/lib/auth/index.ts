@@ -19,10 +19,10 @@ import { VENUE_APP_URL } from "../venue";
 /**
  * A signed-in visitor, as reported by the site's `me` endpoint.
  *
- * `name` can be empty: an account created through public signup has only an
- * email until someone fills the rest in. Having a record at all is what makes a
- * visitor signed in, so callers label an empty name rather than treating it as
- * no session.
+ * `name` is whatever the account carries, which for one created through public
+ * signup is the email address it was created with. It can also be empty, so
+ * callers label an empty name rather than treating it as no session — having a
+ * record at all is what makes a visitor signed in.
  */
 export type Account = {
   name: string;

@@ -69,10 +69,15 @@ const RootLayout = ({
       <head>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
       </head>
-      <body className="font-base m-auto bg-background px-6 font-regular text-primary antialiased sm:max-w-[96rem] sm:px-12">
-        <Suspense fallback={<Loading />}>
-          <LayoutContent params={params}>{children}</LayoutContent>
-        </Suspense>
+      <body className="font-base bg-background font-regular text-primary antialiased">
+        {/* The page column lives on this wrapper rather than on <body>: an open
+            Radix dialog locks scrolling by overriding body's margins, which
+            drops `m-auto` and slides the whole site to the left edge. */}
+        <div className="m-auto px-6 sm:max-w-[96rem] sm:px-12">
+          <Suspense fallback={<Loading />}>
+            <LayoutContent params={params}>{children}</LayoutContent>
+          </Suspense>
+        </div>
       </body>
     </html>
   );

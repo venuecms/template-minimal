@@ -24,9 +24,9 @@ export const NavMenuDesktop = ({
           {children}
         </ol>
       ) : null}
-      <div className="flex items-center gap-6">
-        {showSearch ? <SearchInput /> : null}
+      <div className="flex items-center gap-8">
         {showLogin && !isActive ? <AccountButton /> : null}
+        {showSearch ? <SearchInput /> : null}
       </div>
     </nav>
   );

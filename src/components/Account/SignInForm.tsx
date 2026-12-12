@@ -128,8 +128,14 @@ export const SignInForm = ({
             name="code"
             inputMode="numeric"
             autoComplete="one-time-code"
+            // The API takes digits only and answers anything else with a
+            // validation error rather than "wrong code", so a pasted
+            // "123 456" is cleaned up here and a short one is stopped by the
+            // browser before it is sent.
+            pattern="[0-9]{6,10}"
+            maxLength={10}
             value={code}
-            onChange={(event) => setCode(event.target.value)}
+            onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
             aria-describedby="account-code-hint"
             autoFocus
             required

@@ -2,7 +2,9 @@ import { getSiteKeyByDomain } from "@venuecms/sdk-next";
 import createMiddleware from "next-intl/middleware";
 import { NextRequest, NextResponse } from "next/server";
 
+import { isProxiedApiPath } from "./lib/apiProxy";
 import { i18nConfig, routing } from "./lib/i18n";
+import { VENUE_APP_URL } from "./lib/venue";
 
 const handleI18nRouting = createMiddleware(routing);
 
@@ -16,9 +18,16 @@ export default async function proxy(request: NextRequest) {
 
   request.headers.set("Authorization", `Bearer ${process.env.API_KEY}`);
 
-  // ensure that all API requests carry this site's API key. You don't need this unless you are using client-side API calls.
+  // ensure that client-side API requests carry this site's API key. You don't
+  // need this unless you are using client-side API calls — and only the paths
+  // listed in `isProxiedApiPath` are forwarded, because this rewrite hands the
+  // key to whatever the browser asked for.
   if (url.pathname.startsWith("/api/")) {
-    let destination = `https://app.venuecms.com${url.pathname}`;
+    if (!isProxiedApiPath(url.pathname)) {
+      return new NextResponse(null, { status: 404 });
+    }
+
+    let destination = `${VENUE_APP_URL}${url.pathname}`;
 
     const query = url.searchParams.toString();
     if (query) {

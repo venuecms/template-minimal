@@ -56,5 +56,25 @@
     "pages": "pages",
     "shop": "shop",
     "error": "Something went wrong while searching... try again?"
+  },
+  "account": {
+    "account": "Account",
+    "login": "Log in",
+    "logout": "Sign out",
+    "email": "Email",
+    "email_hint": "We’ll email you a one-time code. No password needed.",
+    "send_code": "Send code",
+    "code": "Code",
+    "code_hint": "If {email} can log in to this site, a code is on its way. Enter it here.",
+    "different_email": "Use a different email",
+    "no_code": "Didn’t get a code?",
+    "resend_code": "Send a new one",
+    "second_factor": "Authenticator code",
+    "second_factor_hint": "Enter the code from your authenticator app.",
+    "close": "Close",
+    "loading": "Loading…",
+    "signout_failed": "Could not sign out. Please try again.",
+    "request_failed": "Something went wrong. Please try again.",
+    "session_failed": "This site could not confirm the account. Check that your browser allows cookies, and that the account belongs to this site."
   }
 }

@@ -56,5 +56,25 @@
     "pages": "stránky",
     "shop": "obchod",
     "error": "Pri vyhľadávaní sa niečo pokazilo... skúsiť znova?"
+  },
+  "account": {
+    "account": "Konto",
+    "login": "Prihlásiť sa",
+    "logout": "Odhlásiť sa",
+    "email": "E-mail",
+    "email_hint": "Pošleme vám e-mailom jednorazový kód. Heslo nie je potrebné.",
+    "send_code": "Poslať kód",
+    "code": "Kód",
+    "code_hint": "Ak sa {email} môže prihlásiť na tejto stránke, kód je na ceste. Zadajte ho sem.",
+    "different_email": "Použiť iný e-mail",
+    "no_code": "Nedostali ste kód?",
+    "resend_code": "Poslať nový",
+    "second_factor": "Kód z autentifikátora",
+    "second_factor_hint": "Zadajte kód zo svojej autentifikačnej aplikácie.",
+    "close": "Zavrieť",
+    "loading": "Načítava sa…",
+    "signout_failed": "Odhlásenie sa nepodarilo. Skúste to znova.",
+    "request_failed": "Niečo sa pokazilo. Skúste to znova.",
+    "session_failed": "Tejto stránke sa nepodarilo potvrdiť konto. Skontrolujte, či váš prehliadač povoľuje súbory cookie a či konto patrí k tejto stránke."
   }
 }

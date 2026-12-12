@@ -56,5 +56,25 @@
     "pages": "Seiten",
     "shop": "Shop",
     "error": "Bei der Suche ist etwas schiefgelaufen... erneut versuchen?"
+  },
+  "account": {
+    "account": "Konto",
+    "login": "Anmelden",
+    "logout": "Abmelden",
+    "email": "E-Mail",
+    "email_hint": "Wir senden dir einen Einmalcode per E-Mail. Kein Passwort nötig.",
+    "send_code": "Code senden",
+    "code": "Code",
+    "code_hint": "Wenn sich {email} auf dieser Website anmelden kann, ist ein Code unterwegs. Gib ihn hier ein.",
+    "different_email": "Andere E-Mail-Adresse verwenden",
+    "no_code": "Keinen Code erhalten?",
+    "resend_code": "Neuen Code senden",
+    "second_factor": "Authenticator-Code",
+    "second_factor_hint": "Gib den Code aus deiner Authenticator-App ein.",
+    "close": "Schließen",
+    "loading": "Wird geladen…",
+    "signout_failed": "Abmelden fehlgeschlagen. Bitte versuche es erneut.",
+    "request_failed": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
+    "session_failed": "Diese Website konnte das Konto nicht bestätigen. Prüfe, ob dein Browser Cookies erlaubt und ob das Konto zu dieser Website gehört."
   }
 }

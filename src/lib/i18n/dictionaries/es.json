@@ -56,5 +56,25 @@
     "pages": "páginas",
     "shop": "tienda",
     "error": "Algo salió mal durante la búsqueda... ¿intentar de nuevo?"
+  },
+  "account": {
+    "account": "Cuenta",
+    "login": "Iniciar sesión",
+    "logout": "Cerrar sesión",
+    "email": "Correo electrónico",
+    "email_hint": "Te enviaremos un código de un solo uso por correo. No necesitas contraseña.",
+    "send_code": "Enviar código",
+    "code": "Código",
+    "code_hint": "Si {email} puede iniciar sesión en este sitio, hay un código en camino. Introdúcelo aquí.",
+    "different_email": "Usar otro correo electrónico",
+    "no_code": "¿No recibiste un código?",
+    "resend_code": "Enviar uno nuevo",
+    "second_factor": "Código del autenticador",
+    "second_factor_hint": "Introduce el código de tu aplicación de autenticación.",
+    "close": "Cerrar",
+    "loading": "Cargando…",
+    "signout_failed": "No se pudo cerrar sesión. Inténtalo de nuevo.",
+    "request_failed": "Algo salió mal. Inténtalo de nuevo.",
+    "session_failed": "Este sitio no pudo confirmar la cuenta. Comprueba que tu navegador permita cookies y que la cuenta pertenezca a este sitio."
   }
 }

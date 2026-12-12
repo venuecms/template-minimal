@@ -56,5 +56,25 @@
     "pages": "sidor",
     "shop": "butik",
     "error": "Något gick fel vid sökningen... försök igen?"
+  },
+  "account": {
+    "account": "Konto",
+    "login": "Logga in",
+    "logout": "Logga ut",
+    "email": "E-post",
+    "email_hint": "Vi skickar en engångskod till din e-post. Inget lösenord behövs.",
+    "send_code": "Skicka kod",
+    "code": "Kod",
+    "code_hint": "Om {email} kan logga in på den här webbplatsen är en kod på väg. Ange den här.",
+    "different_email": "Använd en annan e-postadress",
+    "no_code": "Fick du ingen kod?",
+    "resend_code": "Skicka en ny",
+    "second_factor": "Kod från autentiseringsapp",
+    "second_factor_hint": "Ange koden från din autentiseringsapp.",
+    "close": "Stäng",
+    "loading": "Läser in…",
+    "signout_failed": "Kunde inte logga ut. Försök igen.",
+    "request_failed": "Något gick fel. Försök igen.",
+    "session_failed": "Den här webbplatsen kunde inte bekräfta kontot. Kontrollera att din webbläsare tillåter cookies och att kontot hör till den här webbplatsen."
   }
 }

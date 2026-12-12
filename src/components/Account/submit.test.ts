@@ -1,17 +1,18 @@
 /**
- * What submitting the credentials form leads to.
+ * What each submit of the sign-in form leads to.
  *
- * The three outcomes are not symmetric: logging in either works or reports why
- * it did not, while signing up has a third ending where the account exists but
- * the site wants the address confirmed first — and treating that as success
- * would close the dialog on a visitor who still has no session, while treating
- * it as failure would tell them their signup did not work when it did.
+ * Signing in is two or three submits — the address, the emailed code, and for
+ * some accounts an authenticator code — and only the last one means anyone is
+ * signed in. The answers in between are successes that leave the visitor with
+ * no usable session, so treating one as the end would close the dialog on
+ * somebody who has not finished, and treating one as a failure would tell them
+ * a code that worked did not.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { resolveSubmit, submitCredentials } from "./submit";
+import { resolveSubmit, submitStep } from "./submit";
 
-const credentials = { email: "someone@example.com", password: "hunter22" };
+const email = "someone@example.com";
 
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -19,76 +20,104 @@ const jsonResponse = (body: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-const mockFetch = (response: Response) =>
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => Promise.resolve(response)),
+const mockFetch = (response: Response) => {
+  const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
+    Promise.resolve(response),
   );
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+};
+
+const bodyOf = (fetchMock: ReturnType<typeof mockFetch>) =>
+  JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("submitCredentials", () => {
-  it("reports a session after a good login", async () => {
-    mockFetch(jsonResponse({ session: {}, user: { id: "user-id" } }));
+describe("submitStep", () => {
+  it("asks for a code and moves on, signing nobody in", async () => {
+    const fetchMock = mockFetch(jsonResponse({ success: true }));
 
-    expect(await submitCredentials("login", "sample", credentials)).toEqual({
-      kind: "signed-in",
+    expect(await submitStep("sample", { step: "email", email })).toEqual({
+      kind: "code-requested",
     });
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v2/sample/public/auth/otp");
   });
 
-  it("passes the rejection message back for a bad login", async () => {
-    mockFetch(jsonResponse({ error: "Invalid login credentials" }, 401));
+  it("never sends a password", async () => {
+    const fetchMock = mockFetch(jsonResponse({ success: true }));
 
-    expect(await submitCredentials("login", "sample", credentials)).toEqual({
+    await submitStep("sample", { step: "email", email });
+
+    expect(bodyOf(fetchMock)).toEqual({ email });
+  });
+
+  it("passes the refusal back when a code cannot be requested", async () => {
+    mockFetch(jsonResponse({ error: "Too many requests" }, 429));
+
+    expect(await submitStep("sample", { step: "email", email })).toEqual({
       kind: "error",
-      message: "Invalid login credentials",
+      message: "Too many requests",
     });
   });
 
-  it("reports a session when a signup lands one straight away", async () => {
-    mockFetch(jsonResponse({ user: { id: "user-id" }, confirmEmail: false }));
+  it("reports a session after a good code", async () => {
+    const fetchMock = mockFetch(
+      jsonResponse({ session: {}, user: { id: "user-id" } }),
+    );
 
-    expect(await submitCredentials("signup", "sample", credentials)).toEqual({
-      kind: "signed-in",
-    });
+    expect(
+      await submitStep("sample", { step: "code", email, token: "123456" }),
+    ).toEqual({ kind: "signed-in" });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "/api/v2/sample/public/auth/otp/verify",
+    );
+    expect(bodyOf(fetchMock)).toEqual({ email, token: "123456" });
   });
 
-  it("asks the visitor to confirm when the signup has no session yet", async () => {
-    mockFetch(jsonResponse({ user: { id: "user-id" }, confirmEmail: true }));
+  it("passes the rejection message back for a bad code", async () => {
+    mockFetch(jsonResponse({ error: "Invalid or expired code" }, 401));
 
-    expect(await submitCredentials("signup", "sample", credentials)).toEqual({
-      kind: "confirm-email",
-    });
+    expect(
+      await submitStep("sample", { step: "code", email, token: "000000" }),
+    ).toEqual({ kind: "error", message: "Invalid or expired code" });
   });
 
-  it("passes the refusal back when the site has signups turned off", async () => {
+  it("holds a good code short of signed in when the account has a second factor", async () => {
+    // The emailed code proved the address and nothing more. Calling this
+    // signed in would close the dialog on a session the site will not honour.
     mockFetch(
-      jsonResponse({ error: "Signups are not allowed for this site" }, 403),
+      jsonResponse({
+        session: {},
+        user: { id: "user-id" },
+        mfaRequired: true,
+      }),
     );
 
-    expect(await submitCredentials("signup", "sample", credentials)).toEqual({
-      kind: "error",
-      message: "Signups are not allowed for this site",
-    });
+    expect(
+      await submitStep("sample", { step: "code", email, token: "123456" }),
+    ).toEqual({ kind: "second-factor-required" });
   });
 
-  it("posts to the endpoint the mode names", async () => {
-    // The two modes differ only in where they post, so a crossed wire here
-    // would log people in from the sign-up screen and vice versa.
-    const fetchMock = vi.fn((url: string) =>
-      Promise.resolve(jsonResponse({ session: {}, user: { id: url } })),
+  it("reports a session once the authenticator code clears", async () => {
+    const fetchMock = mockFetch(jsonResponse({ success: true }));
+
+    expect(
+      await submitStep("sample", { step: "second-factor", code: "654321" }),
+    ).toEqual({ kind: "signed-in" });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "/api/v2/sample/public/auth/mfa/verify",
     );
-    vi.stubGlobal("fetch", fetchMock);
+    expect(bodyOf(fetchMock)).toEqual({ code: "654321" });
+  });
 
-    await submitCredentials("login", "sample", credentials);
-    await submitCredentials("signup", "sample", credentials);
+  it("passes the rejection message back for a bad authenticator code", async () => {
+    mockFetch(jsonResponse({ error: "Invalid code" }, 401));
 
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      "/api/v2/sample/public/auth/signin",
-      "/api/v2/sample/public/auth/signup",
-    ]);
+    expect(
+      await submitStep("sample", { step: "second-factor", code: "000000" }),
+    ).toEqual({ kind: "error", message: "Invalid code" });
   });
 });
 
@@ -108,10 +137,17 @@ describe("resolveSubmit", () => {
     });
   });
 
-  it("shows the confirm-email notice without looking for a session", () => {
-    expect(resolveSubmit({ kind: "confirm-email" }, false)).toEqual({
-      kind: "notice",
-      message: { key: "confirm_email" },
+  it("moves to the code step without looking for a session", () => {
+    expect(resolveSubmit({ kind: "code-requested" }, false)).toEqual({
+      kind: "step",
+      step: "code",
+    });
+  });
+
+  it("moves to the authenticator step rather than closing or failing", () => {
+    expect(resolveSubmit({ kind: "second-factor-required" }, false)).toEqual({
+      kind: "step",
+      step: "second-factor",
     });
   });
 
@@ -119,12 +155,12 @@ describe("resolveSubmit", () => {
     // The API answers in English only; re-wording it would lose the reason.
     expect(
       resolveSubmit(
-        { kind: "error", message: "Invalid login credentials" },
+        { kind: "error", message: "Invalid or expired code" },
         false,
       ),
     ).toEqual({
       kind: "error",
-      message: { text: "Invalid login credentials" },
+      message: { text: "Invalid or expired code" },
     });
   });
 

@@ -1,26 +1,27 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { FormEvent, useState } from "react";
 
 import { Input } from "../ui/Input";
 import { useAccount } from "./provider";
-import { credentialsMutationOptions } from "./queries";
-import { type CredentialsMode, type SubmitMessage } from "./submit";
+import { signInMutationOptions } from "./queries";
+import { type SubmitMessage, type SubmitVariables } from "./submit";
+
+type Step = "email" | "code" | "second-factor";
 
 /**
- * Log in and sign up ask for the same two fields and differ only in which
- * endpoint they post to and what a success means, so they share a form.
+ * Signing in by emailed one-time code: the address, then the code sent to it,
+ * then — for an account with an authenticator app — that app's code as well.
+ *
+ * There is no password, and so no separate sign-up screen either: a site that
+ * takes signups creates the account off the same code, and the API will not
+ * say which of the two happened.
  */
-export const CredentialsForm = ({
-  mode,
-  onModeChange,
+export const SignInForm = ({
   onSignedIn,
 }: {
-  mode: CredentialsMode;
-  onModeChange: (mode: "login" | "signup" | "reset") => void;
   /** Closes the dialog once the visitor actually has a session. */
   onSignedIn: () => void;
 }) => {
@@ -28,55 +29,60 @@ export const CredentialsForm = ({
   const { siteKey } = useAccount();
   const queryClient = useQueryClient();
 
+  const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [passwordRevealed, setPasswordRevealed] = useState(false);
+  const [code, setCode] = useState("");
 
   const {
     mutate,
     reset,
     data: view,
     isPending,
-  } = useMutation(credentialsMutationOptions(queryClient, siteKey));
+  } = useMutation(signInMutationOptions(queryClient, siteKey));
 
-  const isSignup = mode === "signup";
-
-  // Both come off the one resolved view, so the form can never be showing a
-  // rejection and a notice at once.
   const error: SubmitMessage | null =
     view?.kind === "error" ? view.message : null;
-  const notice: SubmitMessage | null =
-    view?.kind === "notice" ? view.message : null;
 
   /** The API answers in English; anything the template says is translated. */
   const read = (message: SubmitMessage) =>
     "text" in message ? message.text : t(message.key);
 
-  // A rejection belongs to the screen that produced it — carrying "Invalid login
-  // credentials" over to the sign-up form would read as a rejected signup.
-  const changeMode = (next: "login" | "signup" | "reset") => {
-    reset();
-    onModeChange(next);
+  const submit = (variables: SubmitVariables) => {
+    mutate(variables, {
+      onSuccess: (result) => {
+        if (result.kind === "close") {
+          onSignedIn();
+        } else if (result.kind === "step") {
+          // One field serves both codes, so the emailed one must not be left
+          // sitting in it when the authenticator's is asked for.
+          setCode("");
+          setStep(result.step);
+        }
+      },
+    });
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    mutate(
-      { mode, credentials: { email, password } },
-      {
-        onSuccess: (result) => {
-          if (result.kind === "close") {
-            onSignedIn();
-          }
-        },
-      },
+    const token = code.trim();
+
+    submit(
+      step === "email"
+        ? { step, email: email.trim() }
+        : step === "code"
+          ? { step, email: email.trim(), token }
+          : { step, code: token },
     );
   };
 
-  if (notice) {
-    return <p className="py-4 text-sm">{read(notice)}</p>;
-  }
+  // A rejection belongs to the step that produced it — "Invalid or expired
+  // code" carried back to the address field would read as a refused address.
+  const startOver = () => {
+    reset();
+    setCode("");
+    setStep("email");
+  };
 
   return (
     <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
@@ -86,65 +92,64 @@ export const CredentialsForm = ({
         </p>
       ) : null}
 
-      <div className="flex flex-col gap-1">
-        <label className="text-sm" htmlFor="account-email">
-          {t("email")}
-        </label>
-        <Input
-          id="account-email"
-          className="h-10 px-3"
-          type="email"
-          name="email"
-          autoComplete="email"
-          placeholder="you@example.com"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          required
-        />
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <label className="text-sm" htmlFor="account-password">
-          {t("password")}
-        </label>
-        <div className="relative flex">
+      {step === "email" ? (
+        <div className="flex flex-col gap-1">
+          <label className="text-sm" htmlFor="account-email">
+            {t("email")}
+          </label>
           <Input
-            id="account-password"
-            className="h-10 w-full px-3 pr-10"
-            type={passwordRevealed ? "text" : "password"}
-            name="password"
-            autoComplete={isSignup ? "new-password" : "current-password"}
-            placeholder="••••••••"
-            minLength={isSignup ? 6 : undefined}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
+            id="account-email"
+            className="h-10 px-3"
+            type="email"
+            name="email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            aria-describedby="account-email-hint"
             required
           />
-          <button
-            type="button"
-            className="absolute right-3 top-1/2 -translate-y-1/2"
-            aria-label={
-              passwordRevealed ? t("hide_password") : t("show_password")
-            }
-            onClick={() => setPasswordRevealed(!passwordRevealed)}
-          >
-            {passwordRevealed ? (
-              <EyeOffIcon className="size-4" />
-            ) : (
-              <EyeIcon className="size-4" />
-            )}
-          </button>
+          <p className="text-sm text-muted" id="account-email-hint">
+            {t("email_hint")}
+          </p>
         </div>
-      </div>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <label className="text-sm" htmlFor="account-code">
+            {step === "code" ? t("code") : t("second_factor")}
+          </label>
+          <Input
+            // Remounted per step so the browser does not offer the emailed
+            // code back as a suggestion for the authenticator's.
+            key={step}
+            id="account-code"
+            className="h-10 px-3 tracking-widest"
+            type="text"
+            name="code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            aria-describedby="account-code-hint"
+            autoFocus
+            required
+          />
+          <p className="text-sm text-muted" id="account-code-hint">
+            {step === "code"
+              ? t("code_hint", { email: email.trim() })
+              : t("second_factor_hint")}
+          </p>
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-4">
-        {isSignup ? null : (
+        {step === "email" ? null : (
           <button
             type="button"
             className="text-sm underline"
-            onClick={() => changeMode("reset")}
+            onClick={startOver}
           >
-            {t("forgot_password")}
+            {t("different_email")}
           </button>
         )}
         <button
@@ -152,20 +157,23 @@ export const CredentialsForm = ({
           className="ml-auto border border-primary px-4 py-2 text-sm disabled:opacity-50"
           disabled={isPending}
         >
-          {isSignup ? t("create_account") : t("login")}
+          {step === "email" ? t("send_code") : t("login")}
         </button>
       </div>
 
-      <p className="flex items-center justify-between gap-4 border-t border-muted pt-4 text-sm">
-        {isSignup ? t("have_account") : t("no_account")}
-        <button
-          type="button"
-          className="underline"
-          onClick={() => changeMode(isSignup ? "login" : "signup")}
-        >
-          {isSignup ? t("login") : t("signup")}
-        </button>
-      </p>
+      {step === "code" ? (
+        <p className="flex items-center justify-between gap-4 border-t border-muted pt-4 text-sm">
+          {t("no_code")}
+          <button
+            type="button"
+            className="underline disabled:opacity-50"
+            disabled={isPending}
+            onClick={() => submit({ step: "email", email: email.trim() })}
+          >
+            {t("resend_code")}
+          </button>
+        </p>
+      ) : null}
     </form>
   );
 };

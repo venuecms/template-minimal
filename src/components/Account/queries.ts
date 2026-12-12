@@ -14,19 +14,13 @@
  */
 import type { QueryClient } from "@tanstack/react-query";
 
-import {
-  type Account,
-  type Credentials,
-  getAccount,
-  requestPasswordReset,
-  signOut,
-} from "@/lib/auth";
+import { type Account, getAccount, signOut } from "@/lib/auth";
 
 import {
-  type CredentialsMode,
+  type SubmitVariables,
   type SubmitView,
   resolveSubmit,
-  submitCredentials,
+  submitStep,
 } from "./submit";
 
 /** Where the signed-in visitor is cached. Per site, as the endpoint is. */
@@ -46,11 +40,6 @@ export const accountQueryOptions = (siteKey: string) => ({
   queryKey: accountQueryKey(siteKey),
   queryFn: () => getAccount(siteKey),
 });
-
-export type CredentialsVariables = {
-  mode: CredentialsMode;
-  credentials: Credentials;
-};
 
 /**
  * Reads `me` with the cookie a sign-in just set, and leaves the answer in the
@@ -99,27 +88,25 @@ const confirmSession = async (queryClient: QueryClient, siteKey: string) => {
 };
 
 /**
- * Logging in or signing up, resolved all the way to what the form should show.
+ * One step of signing in, resolved all the way to what the form should show.
  *
- * The three-way outcome is the mutation's data rather than a rejection: two of
- * the three are ordinary answers to render, and only one of those carries the
- * API's own words, which a thrown `Error` would flatten into a message
+ * The outcome is the mutation's data rather than a rejection: moving on to the
+ * next code is an ordinary answer to render, and a refusal carries the API's
+ * own words, which a thrown `Error` would flatten into a message
  * indistinguishable from a translatable one.
  */
-export const credentialsMutationOptions = (
+export const signInMutationOptions = (
   queryClient: QueryClient,
   siteKey: string,
 ) => ({
-  mutationKey: [...accountQueryKey(siteKey), "credentials"],
-  mutationFn: async ({
-    mode,
-    credentials,
-  }: CredentialsVariables): Promise<SubmitView> => {
-    const outcome = await submitCredentials(mode, siteKey, credentials);
+  mutationKey: [...accountQueryKey(siteKey), "signIn"],
+  mutationFn: async (variables: SubmitVariables): Promise<SubmitView> => {
+    const outcome = await submitStep(siteKey, variables);
 
     // A 200 says the API set the session cookie, not that the browser kept it,
     // so a sign-in is only believed once `me` reports it. That read doubles as
-    // the cache update, so the nav needs no second request.
+    // the cache update, so the nav needs no second request. The steps before
+    // the last one sign nobody in, and are not worth asking about.
     const hasSession =
       outcome.kind === "signed-in"
         ? await confirmSession(queryClient, siteKey)
@@ -130,7 +117,7 @@ export const credentialsMutationOptions = (
 });
 
 /**
- * Signing out. Unlike the credentials form there is nothing to say but that it
+ * Signing out. Unlike the sign-in form there is nothing to say but that it
  * did not work, so a refusal is left to React Query's error state.
  */
 export const signOutMutationOptions = (
@@ -160,21 +147,3 @@ export const signOutMutationOptions = (
     queryClient.setQueryData(accountQueryKey(siteKey), null);
   },
 });
-
-export type PasswordResetVariables = Parameters<typeof requestPasswordReset>[0];
-
-/**
- * Asking for a reset email. Static because it touches nothing cached: the
- * endpoint is not site-scoped, and a reset email changes nothing this tab knows
- * about — the visitor is still signed out until they follow the link.
- */
-export const passwordResetMutationOptions = {
-  mutationKey: ["account", "passwordReset"],
-  mutationFn: async (variables: PasswordResetVariables) => {
-    // The endpoint answers with an empty body either way, so its status is the
-    // only thing to report and a rejection is all React Query needs.
-    if (!(await requestPasswordReset(variables))) {
-      throw new Error("Password reset request rejected");
-    }
-  },
-};

@@ -25,13 +25,17 @@ import type { Account } from "@/lib/auth";
 import {
   accountQueryKey,
   accountQueryOptions,
-  credentialsMutationOptions,
-  passwordResetMutationOptions,
+  signInMutationOptions,
   signOutMutationOptions,
 } from "./queries";
 
 const SITE = "sample";
-const credentials = { email: "someone@example.com", password: "hunter22" };
+/** The submit that ends a sign-in for an account with no second factor. */
+const codeStep = {
+  step: "code" as const,
+  email: "someone@example.com",
+  token: "123456",
+};
 const ada: Account = { name: "Ada Lovelace", roles: [{ name: "member" }] };
 
 /** Whether the mocked API currently has a session for this visitor. */
@@ -194,7 +198,7 @@ describe("accountQueryOptions", () => {
   });
 });
 
-describe("credentialsMutationOptions", () => {
+describe("signInMutationOptions", () => {
   it("confirms a login against the endpoint, not the signed-out answer already cached", async () => {
     // The page loaded signed out, so that is what is in the cache. Reusing it
     // here would report a login that worked as one whose session did not stick.
@@ -205,8 +209,8 @@ describe("credentialsMutationOptions", () => {
 
     const view = await runMutation(
       queryClient,
-      credentialsMutationOptions(queryClient, SITE),
-      { mode: "login" as const, credentials },
+      signInMutationOptions(queryClient, SITE),
+      codeStep,
     );
 
     expect(view).toEqual({ kind: "close" });
@@ -217,11 +221,8 @@ describe("credentialsMutationOptions", () => {
 
     await runMutation(
       queryClient,
-      credentialsMutationOptions(queryClient, SITE),
-      {
-        mode: "login" as const,
-        credentials,
-      },
+      signInMutationOptions(queryClient, SITE),
+      codeStep,
     );
 
     expect(queryClient.getQueryData(accountQueryKey(SITE))).toEqual(ada);
@@ -243,8 +244,8 @@ describe("credentialsMutationOptions", () => {
 
     await runSubscribedMutation(
       queryClient,
-      credentialsMutationOptions(queryClient, SITE),
-      { mode: "login" as const, credentials },
+      signInMutationOptions(queryClient, SITE),
+      codeStep,
       () => order.push("dialog closed"),
     );
     await flushNotifications();
@@ -263,8 +264,8 @@ describe("credentialsMutationOptions", () => {
 
     const view = runMutation(
       queryClient,
-      credentialsMutationOptions(queryClient, SITE),
-      { mode: "login" as const, credentials },
+      signInMutationOptions(queryClient, SITE),
+      codeStep,
     );
 
     // Lets the sign-in POST resolve, so its confirmation read goes out.
@@ -288,8 +289,8 @@ describe("credentialsMutationOptions", () => {
 
     const view = runMutation(
       queryClient,
-      credentialsMutationOptions(queryClient, SITE),
-      { mode: "login" as const, credentials },
+      signInMutationOptions(queryClient, SITE),
+      codeStep,
     );
     await flushNotifications();
 
@@ -307,8 +308,8 @@ describe("credentialsMutationOptions", () => {
     // The API set a cookie the browser did not keep, so `me` still says nobody.
     const view = await runMutation(
       queryClient,
-      credentialsMutationOptions(queryClient, SITE),
-      { mode: "login" as const, credentials },
+      signInMutationOptions(queryClient, SITE),
+      codeStep,
     );
 
     expect(view).toEqual({
@@ -329,8 +330,8 @@ describe("credentialsMutationOptions", () => {
 
     const view = await runMutation(
       queryClient,
-      credentialsMutationOptions(queryClient, SITE),
-      { mode: "login" as const, credentials },
+      signInMutationOptions(queryClient, SITE),
+      codeStep,
     );
 
     expect(view).toEqual({ kind: "close" });
@@ -346,8 +347,8 @@ describe("credentialsMutationOptions", () => {
     // cannot see and the dialog offers no way to sign out of.
     const view = await runMutation(
       queryClient,
-      credentialsMutationOptions(queryClient, SITE),
-      { mode: "login" as const, credentials },
+      signInMutationOptions(queryClient, SITE),
+      codeStep,
     );
 
     expect(view).toEqual({ kind: "error", message: { key: "session_failed" } });
@@ -359,8 +360,8 @@ describe("credentialsMutationOptions", () => {
 
     await runMutation(
       queryClient,
-      credentialsMutationOptions(queryClient, SITE),
-      { mode: "login" as const, credentials },
+      signInMutationOptions(queryClient, SITE),
+      codeStep,
     );
 
     expect(requestedUrls).not.toContain(`/api/v2/${SITE}/public/auth/signout`);
@@ -370,39 +371,78 @@ describe("credentialsMutationOptions", () => {
     mockApi((url) =>
       url.includes("/public/me")
         ? json({ records: [] })
-        : json({ error: "Invalid login credentials" }, 401),
+        : json({ error: "Invalid or expired code" }, 401),
     );
 
     const view = await runMutation(
       queryClient,
-      credentialsMutationOptions(queryClient, SITE),
-      { mode: "login" as const, credentials },
+      signInMutationOptions(queryClient, SITE),
+      codeStep,
     );
 
     expect(view).toEqual({
       kind: "error",
-      message: { text: "Invalid login credentials" },
+      message: { text: "Invalid or expired code" },
     });
     // Nothing was signed in, so there is no session to go looking for.
     expect(meRequests()).toHaveLength(0);
     expect(queryClient.getQueryData(accountQueryKey(SITE))).toBeUndefined();
   });
 
-  it("shows the confirm-email notice without looking for a session", async () => {
+  it("moves on to the code without looking for a session", async () => {
+    // Asking for a code signs nobody in, so there is nothing for `me` to say —
+    // and asking anyway would sign out a session that is not there.
     mockApi((url) =>
       url.includes("/public/me")
         ? json({ records: [] })
-        : json({ user: { id: "user-id" }, confirmEmail: true }),
+        : json({ success: true }),
     );
 
     const view = await runMutation(
       queryClient,
-      credentialsMutationOptions(queryClient, SITE),
-      { mode: "signup" as const, credentials },
+      signInMutationOptions(queryClient, SITE),
+      { step: "email" as const, email: codeStep.email },
     );
 
-    expect(view).toEqual({ kind: "notice", message: { key: "confirm_email" } });
+    expect(view).toEqual({ kind: "step", step: "code" });
     expect(meRequests()).toHaveLength(0);
+    expect(requestedUrls).not.toContain(`/api/v2/${SITE}/public/auth/signout`);
+  });
+
+  it("asks for the authenticator code before believing the session", async () => {
+    // The emailed code was right, and the API set a cookie for it — but for an
+    // account with a second factor that session is only half-proved. Reading
+    // `me` here would either report it as signed in or, finding nobody, sign
+    // out the session the next step needs.
+    mockApi((url) =>
+      url.includes("/public/me")
+        ? json({ records: [ada] })
+        : json({ session: {}, user: { id: "user-id" }, mfaRequired: true }),
+    );
+
+    const view = await runMutation(
+      queryClient,
+      signInMutationOptions(queryClient, SITE),
+      codeStep,
+    );
+
+    expect(view).toEqual({ kind: "step", step: "second-factor" });
+    expect(meRequests()).toHaveLength(0);
+    expect(queryClient.getQueryData(accountQueryKey(SITE))).toBeUndefined();
+  });
+
+  it("confirms the session once the authenticator code clears", async () => {
+    signedIn = true;
+
+    const view = await runMutation(
+      queryClient,
+      signInMutationOptions(queryClient, SITE),
+      { step: "second-factor" as const, code: "654321" },
+    );
+
+    expect(view).toEqual({ kind: "close" });
+    expect(requestedUrls[0]).toBe(`/api/v2/${SITE}/public/auth/mfa/verify`);
+    expect(queryClient.getQueryData(accountQueryKey(SITE))).toEqual(ada);
   });
 });
 
@@ -488,31 +528,5 @@ describe("signOutMutationOptions", () => {
     ).rejects.toThrow("Could not sign out");
 
     expect(queryClient.getQueryData(accountQueryKey(SITE))).toEqual(ada);
-  });
-});
-
-describe("passwordResetMutationOptions", () => {
-  it("resolves once the API accepts the address", async () => {
-    mockApi(() => new Response(null, { status: 200 }));
-
-    await expect(
-      runMutation(queryClient, passwordResetMutationOptions, {
-        email: credentials.email,
-        origin: "https://example.com",
-      }),
-    ).resolves.toBeUndefined();
-  });
-
-  it("rejects when the API will not send the email", async () => {
-    // This endpoint answers with an empty body either way, so its status is the
-    // only thing there is to report.
-    mockApi(() => new Response(null, { status: 422 }));
-
-    await expect(
-      runMutation(queryClient, passwordResetMutationOptions, {
-        email: credentials.email,
-        origin: "https://example.com",
-      }),
-    ).rejects.toThrow();
   });
 });

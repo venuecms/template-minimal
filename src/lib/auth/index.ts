@@ -5,16 +5,13 @@
  * onto the VenueCMS app, which matters for two reasons: the proxy attaches this
  * site's API key, and — because the rewrite keeps the browser on this site's
  * origin — the Supabase session cookies the API sets come back scoped to this
- * domain. That is what keeps a visitor signed in across requests, so none of the
- * tokens in the sign-in response need to be stored by the template.
+ * domain. That is what keeps a visitor signed in across requests, so nothing in
+ * a sign-in response needs to be stored by the template.
+ *
+ * Signing in is by emailed one-time code only: there is no password anywhere in
+ * here, and so nothing to reset.
  */
-import type {
-  PublicSignInResponse,
-  PublicSignOutResponse,
-  PublicSignUpResponse,
-} from "@venuecms/sdk-next";
-
-import { VENUE_APP_URL } from "../venue";
+import type { PublicSignOutResponse } from "@venuecms/sdk-next";
 
 /**
  * A signed-in visitor, as reported by the site's `me` endpoint.
@@ -29,9 +26,13 @@ export type Account = {
   roles: Array<{ name: string }>;
 };
 
-export type Credentials = {
-  email: string;
-  password: string;
+/**
+ * What verifying an emailed code answers with. `mfaRequired` is set when the
+ * account has an authenticator app enrolled: the code proved the address, and
+ * the session is not usable until `verifySecondFactor` has cleared it too.
+ */
+export type CodeVerification = {
+  mfaRequired?: boolean;
 };
 
 /**
@@ -89,7 +90,7 @@ const authUrl = (siteKey: string, action: string) =>
 
 const postJson = async <TData>(
   url: string,
-  body?: Credentials,
+  body?: Record<string, unknown>,
 ): Promise<AuthResult<TData>> => {
   // A dropped connection or an unparseable body has to come back as a result
   // the form can render, which is why nothing here rejects: the mutation that
@@ -116,15 +117,36 @@ const postJson = async <TData>(
   }
 };
 
-export const signIn = (siteKey: string, credentials: Credentials) =>
-  postJson<PublicSignInResponse>(authUrl(siteKey, "signin"), credentials);
+/**
+ * Asks for a one-time code to be emailed.
+ *
+ * There is no separate sign-up call: the API mails a code to an address it has
+ * an account for on this site, and to a new one only where the site has opted
+ * into public signups. It answers the same either way, so a success here means
+ * "asked", not "sent" — the form must not claim a code is on its way.
+ */
+export const requestCode = (siteKey: string, { email }: { email: string }) =>
+  postJson<{ success?: boolean }>(authUrl(siteKey, "otp"), { email });
 
 /**
- * Sites opt into public signups; the API answers 403 when this one has not, and
- * that message is what the form surfaces.
+ * Trades the emailed code for a session. The address rides along because the
+ * code is only meaningful against the one it was sent to.
  */
-export const signUp = (siteKey: string, credentials: Credentials) =>
-  postJson<PublicSignUpResponse>(authUrl(siteKey, "signup"), credentials);
+export const verifyCode = (
+  siteKey: string,
+  { email, token }: { email: string; token: string },
+) =>
+  postJson<CodeVerification>(authUrl(siteKey, "otp/verify"), { email, token });
+
+/**
+ * Clears the second factor for the session `verifyCode` just started. Takes
+ * only the authenticator code: which factor it answers is the API's to work
+ * out from the session cookie, not something the browser should be naming.
+ */
+export const verifySecondFactor = (
+  siteKey: string,
+  { code }: { code: string },
+) => postJson<Record<string, never>>(authUrl(siteKey, "mfa/verify"), { code });
 
 export const signOut = (siteKey: string) =>
   postJson<PublicSignOutResponse>(authUrl(siteKey, "signout"));
@@ -168,39 +190,4 @@ export const getAccount = async (siteKey: string): Promise<Account | null> => {
   const [account] = body.records;
 
   return toAccount(account);
-};
-
-/**
- * Asks for a reset email. The link in it lands on the VenueCMS-hosted change
- * password screen, which sends the visitor back to `origin` when they are done.
- *
- * Also on v1 — v2 has no reset endpoint — and unlike the others it is not
- * site-scoped and answers with an empty body either way, so there is no message
- * to surface and the caller only needs to know whether it was accepted.
- */
-export const requestPasswordReset = async ({
-  email,
-  origin,
-}: {
-  email: string;
-  origin: string;
-}): Promise<boolean> => {
-  const params = new URLSearchParams({
-    redirectUrl: `${VENUE_APP_URL}/account/changePassword`,
-    origin,
-  });
-
-  const body = new FormData();
-  body.set("email", email);
-
-  try {
-    const response = await fetch(`/api/auth/resetPassword?${params}`, {
-      method: "POST",
-      body,
-    });
-
-    return response.ok;
-  } catch {
-    return false;
-  }
 };

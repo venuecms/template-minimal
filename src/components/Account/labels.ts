@@ -11,10 +11,7 @@
  */
 import type { Account } from "@/lib/auth";
 
-/** Which of the signed-out screens the dialog is on. */
-export type Mode = "login" | "signup" | "reset";
-
-type LabelKey = "account" | "login" | "signup" | "reset_password";
+type LabelKey = "account" | "login";
 
 export type Label = { name: string } | { key: LabelKey };
 
@@ -38,8 +35,9 @@ const signedInLabel = (account: Account | null): Label | null => {
  * The nav button. Generic until the session is known, because naming the
  * log-in screen first would flash the wrong state at someone already signed in.
  *
- * Deliberately not mode-aware: the dialog's screen is behind this button, and
- * having the nav follow it would relabel the trigger under the visitor's cursor.
+ * Deliberately blind to the dialog: which step of signing in it is on is behind
+ * this button, and having the nav follow it would relabel the trigger under the
+ * visitor's cursor.
  */
 export const triggerLabel = ({
   account,
@@ -50,15 +48,16 @@ export const triggerLabel = ({
 }): Label =>
   isLoading ? { key: "account" } : (signedInLabel(account) ?? { key: "login" });
 
-/** The dialog's heading: the screen it is showing, once there is one to name. */
+/**
+ * The dialog's heading. Signed out there is one screen to name — signing in is
+ * by emailed code, so there is no separate sign-up or reset to title.
+ */
 export const dialogTitle = ({
   account,
   isLoading,
-  mode,
 }: {
   account: Account | null;
   isLoading: boolean;
-  mode: Mode;
 }): Label => {
   // Same reason the trigger waits, and it has to be the same answer: "Log in"
   // above a dialog about to show someone's account is the wrong state, briefly.
@@ -66,14 +65,7 @@ export const dialogTitle = ({
     return { key: "account" };
   }
 
-  return (
-    signedInLabel(account) ??
-    (mode === "signup"
-      ? { key: "signup" }
-      : mode === "reset"
-        ? { key: "reset_password" }
-        : { key: "login" })
-  );
+  return signedInLabel(account) ?? { key: "login" };
 };
 
 /** Resolves a label against the `account` dictionary. */

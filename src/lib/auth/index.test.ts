@@ -2,10 +2,9 @@
  * The auth calls, pinned at the network boundary.
  *
  * Everything here is a thin wrapper over `fetch`, so what is worth holding still
- * is the part a caller cannot see: which URL each one hits, and how the two
- * different failure shapes the API uses — a JSON `{ error }` body from v2, an
- * empty body from the v1 reset endpoint — turn into something the forms can
- * render. The paths matter because they are relative on purpose: `src/proxy.ts`
+ * is the part a caller cannot see: which URL each one hits, what goes in the
+ * body — never a password — and how a failure turns into something the form
+ * can render. The paths matter because they are relative on purpose: `src/proxy.ts`
  * only rewrites `/api/*`, and only a rewrite keeps the session cookie on this
  * site's origin.
  */
@@ -13,10 +12,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   getAccount,
-  requestPasswordReset,
-  signIn,
+  requestCode,
   signOut,
-  signUp,
+  verifyCode,
+  verifySecondFactor,
 } from "./index";
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -51,32 +50,51 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("signIn", () => {
-  it("posts credentials to the site-scoped v2 endpoint", async () => {
+describe("requestCode", () => {
+  it("posts the address to the site-scoped v2 endpoint", async () => {
+    const fetchMock = mockFetch(jsonResponse({ success: true }));
+
+    const result = await requestCode("sample", {
+      email: "someone@example.com",
+    });
+
+    const { url, init } = requestOf(fetchMock);
+    expect(url).toBe("/api/v2/sample/public/auth/otp");
+    expect(init?.method).toBe("POST");
+    // The address and nothing else: there is no password to send, and whether
+    // an unknown address may sign up is the site's setting, not the form's.
+    expect(JSON.parse(String(init?.body))).toEqual({
+      email: "someone@example.com",
+    });
+    expect(result).toEqual({ ok: true, data: { success: true } });
+  });
+
+  it("surfaces the API's message when it will not take the request", async () => {
+    mockFetch(jsonResponse({ error: "Too many requests" }, 429));
+
+    expect(
+      await requestCode("sample", { email: "someone@example.com" }),
+    ).toEqual({ ok: false, error: "Too many requests" });
+  });
+});
+
+describe("verifyCode", () => {
+  const attempt = { email: "someone@example.com", token: "123456" };
+
+  it("posts the code with the address it was sent to", async () => {
     const fetchMock = mockFetch(
       jsonResponse({
-        session: {
-          access_token: "a",
-          refresh_token: "r",
-          expires_in: 3600,
-          token_type: "bearer",
-        },
+        session: { access_token: "a", refresh_token: "r" },
         user: { id: "user-id", email: "someone@example.com" },
       }),
     );
 
-    const result = await signIn("sample", {
-      email: "someone@example.com",
-      password: "hunter22",
-    });
+    const result = await verifyCode("sample", attempt);
 
     const { url, init } = requestOf(fetchMock);
-    expect(url).toBe("/api/v2/sample/public/auth/signin");
+    expect(url).toBe("/api/v2/sample/public/auth/otp/verify");
     expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual({
-      email: "someone@example.com",
-      password: "hunter22",
-    });
+    expect(JSON.parse(String(init?.body))).toEqual(attempt);
     expect(result).toEqual({
       ok: true,
       data: expect.objectContaining({
@@ -85,15 +103,13 @@ describe("signIn", () => {
     });
   });
 
-  it("surfaces the API's message on rejected credentials", async () => {
-    mockFetch(jsonResponse({ error: "Invalid login credentials" }, 401));
+  it("surfaces the API's message on a rejected code", async () => {
+    mockFetch(jsonResponse({ error: "Invalid or expired code" }, 401));
 
-    const result = await signIn("sample", {
-      email: "someone@example.com",
-      password: "wrong",
+    expect(await verifyCode("sample", attempt)).toEqual({
+      ok: false,
+      error: "Invalid or expired code",
     });
-
-    expect(result).toEqual({ ok: false, error: "Invalid login credentials" });
   });
 
   it("reports a failure with no message when the body is not JSON", async () => {
@@ -102,26 +118,22 @@ describe("signIn", () => {
     // dictionaries — so the form is told to supply its own.
     mockFetch(new Response("<html>nope</html>", { status: 502 }));
 
-    const result = await signIn("sample", {
-      email: "someone@example.com",
-      password: "hunter22",
+    expect(await verifyCode("sample", attempt)).toEqual({
+      ok: false,
+      error: null,
     });
-
-    expect(result).toEqual({ ok: false, error: null });
   });
 
   it("returns a failure rather than throwing when the request never lands", async () => {
-    // A dropped connection is one of the three outcomes the form renders, and
-    // the mutation above this reserves its error state for an API that refused.
+    // A dropped connection is one of the outcomes the form renders, and the
+    // mutation above this reserves its error state for an API that refused.
     // Rejecting here would make the two indistinguishable.
     mockOffline();
 
-    const result = await signIn("sample", {
-      email: "someone@example.com",
-      password: "hunter22",
+    expect(await verifyCode("sample", attempt)).toEqual({
+      ok: false,
+      error: null,
     });
-
-    expect(result).toEqual({ ok: false, error: null });
   });
 
   it("treats an empty success body as a success", async () => {
@@ -135,47 +147,35 @@ describe("signIn", () => {
   it("escapes the site key into the path", async () => {
     const fetchMock = mockFetch(jsonResponse({ session: {}, user: {} }));
 
-    await signIn("a site", { email: "a@b.co", password: "hunter22" });
+    await verifyCode("a site", attempt);
 
     expect(requestOf(fetchMock).url).toBe(
-      "/api/v2/a%20site/public/auth/signin",
+      "/api/v2/a%20site/public/auth/otp/verify",
     );
   });
 });
 
-describe("signUp", () => {
-  it("posts to the signup endpoint", async () => {
-    const fetchMock = mockFetch(
-      jsonResponse({ user: { id: "user-id" }, confirmEmail: true }),
-    );
+describe("verifySecondFactor", () => {
+  it("posts the authenticator code and nothing that names a factor", async () => {
+    // Which factor the code answers is read off the session server-side; a
+    // factor id supplied by the browser would be one more thing to trust.
+    const fetchMock = mockFetch(jsonResponse({ success: true }));
 
-    const result = await signUp("sample", {
-      email: "someone@example.com",
-      password: "hunter22",
-    });
+    const result = await verifySecondFactor("sample", { code: "654321" });
 
-    expect(requestOf(fetchMock).url).toBe("/api/v2/sample/public/auth/signup");
-    expect(result).toEqual({
-      ok: true,
-      data: { user: { id: "user-id" }, confirmEmail: true },
-    });
+    const { url, init } = requestOf(fetchMock);
+    expect(url).toBe("/api/v2/sample/public/auth/mfa/verify");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ code: "654321" });
+    expect(result.ok).toBe(true);
   });
 
-  it("passes through the refusal when the site has signups turned off", async () => {
-    // Signups are opt-in per site, so this 403 is an ordinary answer the form
-    // has to show rather than an error to swallow.
-    mockFetch(
-      jsonResponse({ error: "Signups are not allowed for this site" }, 403),
-    );
+  it("surfaces the API's message on a rejected code", async () => {
+    mockFetch(jsonResponse({ error: "Invalid code" }, 401));
 
-    const result = await signUp("sample", {
-      email: "someone@example.com",
-      password: "hunter22",
-    });
-
-    expect(result).toEqual({
+    expect(await verifySecondFactor("sample", { code: "000000" })).toEqual({
       ok: false,
-      error: "Signups are not allowed for this site",
+      error: "Invalid code",
     });
   });
 });
@@ -264,55 +264,5 @@ describe("getAccount", () => {
     await getAccount("sample");
 
     expect(requestOf(fetchMock).init).toMatchObject({ cache: "no-store" });
-  });
-});
-
-describe("requestPasswordReset", () => {
-  it("sends the email as form data and points the link back at this site", async () => {
-    const fetchMock = mockFetch(new Response(null, { status: 200 }));
-
-    const accepted = await requestPasswordReset({
-      email: "someone@example.com",
-      origin: "https://example.com",
-    });
-
-    const { url, init } = requestOf(fetchMock);
-    const { searchParams, pathname } = new URL(url, "https://example.com");
-
-    expect(pathname).toBe("/api/auth/resetPassword");
-    // The emailed link opens the VenueCMS-hosted change-password screen, which
-    // needs `origin` to send the visitor home afterwards.
-    expect(searchParams.get("redirectUrl")).toBe(
-      "https://app.venuecms.com/account/changePassword",
-    );
-    expect(searchParams.get("origin")).toBe("https://example.com");
-
-    expect(init?.body).toBeInstanceOf(FormData);
-    expect((init?.body as FormData).get("email")).toBe("someone@example.com");
-    expect(accepted).toBe(true);
-  });
-
-  it("reports the rejection when the API will not send the email", async () => {
-    // This endpoint answers with an empty body either way, so status is all
-    // there is to go on.
-    mockFetch(new Response(null, { status: 422 }));
-
-    expect(
-      await requestPasswordReset({
-        email: "someone@example.com",
-        origin: "https://example.com",
-      }),
-    ).toBe(false);
-  });
-
-  it("reports a rejection rather than throwing when the request never lands", async () => {
-    mockOffline();
-
-    expect(
-      await requestPasswordReset({
-        email: "someone@example.com",
-        origin: "https://example.com",
-      }),
-    ).toBe(false);
   });
 });

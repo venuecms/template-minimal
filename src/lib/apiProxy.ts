@@ -7,15 +7,13 @@
  * in puts a VenueCMS session cookie on this origin, a `backend/*` path matched
  * here would let a site's own pages act with its admins' privileges.
  *
- * The three kinds of path below are what the template itself asks for. A site
- * that adds client-side calls of its own adds them here; anything not listed is
- * answered 404 rather than quietly proxied.
+ * The public API below is all the template itself asks for. A site that adds
+ * client-side calls of its own adds them here; anything not listed is answered
+ * 404 rather than quietly proxied.
  */
 const PROXIED_API_PATHS = [
   // Published content and the public auth endpoints, for any API version.
   /^\/api\/v\d+\/[^/]+\/public\/[^?]*$/,
-  // Not site-scoped and not versioned; takes an email address and nothing else.
-  /^\/api\/auth\/resetPassword$/,
 ];
 
 export const isProxiedApiPath = (pathname: string) =>

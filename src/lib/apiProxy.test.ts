@@ -12,11 +12,11 @@ import { isProxiedApiPath } from "./apiProxy";
 
 describe("isProxiedApiPath", () => {
   it.each([
-    "/api/v2/sample/public/auth/signin",
-    "/api/v2/sample/public/auth/signup",
+    "/api/v2/sample/public/auth/otp",
+    "/api/v2/sample/public/auth/otp/verify",
+    "/api/v2/sample/public/auth/mfa/verify",
     "/api/v2/sample/public/auth/signout",
     "/api/v1/sample/public/me",
-    "/api/auth/resetPassword",
   ])("forwards %s, which the template calls from the browser", (path) => {
     expect(isProxiedApiPath(path)).toBe(true);
   });
@@ -34,6 +34,8 @@ describe("isProxiedApiPath", () => {
     // Nor should the platform's own app routes be reachable through a site.
     "/api/auth/signout",
     "/api/auth/otp",
+    // Signing in is by emailed code, so there is no password to reset.
+    "/api/auth/resetPassword",
     "/api/openapi.json",
   ])("refuses %s", (path) => {
     expect(isProxiedApiPath(path)).toBe(false);

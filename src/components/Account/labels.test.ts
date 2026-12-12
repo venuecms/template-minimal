@@ -5,14 +5,12 @@ import { describe, expect, it } from "vitest";
 
 import type { Account } from "@/lib/auth";
 
-import { type Mode, dialogTitle, readLabel, triggerLabel } from "./labels";
+import { dialogTitle, readLabel, triggerLabel } from "./labels";
 
 const ada: Account = { name: "Ada Lovelace", roles: [{ name: "member" }] };
 /** Public signup names the account after the address it was created with. */
 const signedUp: Account = { name: "someone@example.com", roles: [] };
 const nameless: Account = { name: "", roles: [{ name: "member" }] };
-
-const modes: Mode[] = ["login", "signup", "reset"];
 
 describe("triggerLabel", () => {
   it("names the signed-in visitor", () => {
@@ -48,43 +46,37 @@ describe("triggerLabel", () => {
 });
 
 describe("dialogTitle", () => {
-  it.each(modes)("names the signed-in visitor, whatever mode (%s)", (mode) => {
-    // The mode is where the dialog would go next if there were no session; it
-    // has nothing to say while there is one.
-    expect(dialogTitle({ account: ada, isLoading: false, mode })).toEqual({
+  it("names the signed-in visitor", () => {
+    expect(dialogTitle({ account: ada, isLoading: false })).toEqual({
       name: "Ada Lovelace",
     });
   });
 
-  it("names the screen it is showing when there is no session", () => {
-    const signedOut = { account: null, isLoading: false };
-
-    expect(dialogTitle({ ...signedOut, mode: "login" })).toEqual({
+  it("names the one signed-out screen when there is no session", () => {
+    // Signing in is by emailed code, so there is no sign-up or reset screen
+    // for the heading to follow.
+    expect(dialogTitle({ account: null, isLoading: false })).toEqual({
       key: "login",
-    });
-    expect(dialogTitle({ ...signedOut, mode: "signup" })).toEqual({
-      key: "signup",
-    });
-    expect(dialogTitle({ ...signedOut, mode: "reset" })).toEqual({
-      key: "reset_password",
     });
   });
 
-  it.each(modes)("stays generic until the session is known (%s)", (mode) => {
+  it("stays generic until the session is known", () => {
     // The body is a "loading" line at this point, so a heading of "Log in" over
     // it would announce a screen that may never be shown.
-    expect(dialogTitle({ account: ada, isLoading: true, mode })).toEqual({
+    expect(dialogTitle({ account: ada, isLoading: true })).toEqual({
       key: "account",
     });
   });
 
-  it("agrees with the trigger while the session is unknown", () => {
+  it("agrees with the trigger in every state", () => {
     // The pair are read in one glance, so they cannot disagree about whether
-    // there is a session yet.
+    // there is a session, or whose.
     for (const account of [ada, nameless, null]) {
-      expect(dialogTitle({ account, isLoading: true, mode: "login" })).toEqual(
-        triggerLabel({ account, isLoading: true }),
-      );
+      for (const isLoading of [true, false]) {
+        expect(dialogTitle({ account, isLoading })).toEqual(
+          triggerLabel({ account, isLoading }),
+        );
+      }
     }
   });
 });

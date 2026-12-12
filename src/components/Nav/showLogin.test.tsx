@@ -72,7 +72,7 @@ beforeEach(() => {
 });
 
 /** The trigger's icon — present whichever label the session state calls for. */
-const ACCOUNT_ICON = "lucide-user";
+const ACCOUNT_ICON = "lucide-circle-user-round";
 
 describe("NavMenuDesktop", () => {
   it("offers the account control when the site enables login", async () => {

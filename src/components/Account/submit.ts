@@ -1,41 +1,66 @@
-import { type Credentials, signIn, signUp } from "@/lib/auth";
-
-export type CredentialsMode = "login" | "signup";
+import { requestCode, verifyCode, verifySecondFactor } from "@/lib/auth";
 
 /**
- * What the form should do next. Signing up has an outcome logging in does not —
- * a site can require the address be confirmed, which leaves the visitor with an
- * account but no session — so the three cases are kept apart here rather than
- * being re-derived from the response inside the component.
+ * One submit of the sign-in form. Signing in takes two of these, or three for
+ * an account with an authenticator app: the address, the code emailed to it,
+ * and then the authenticator's own code.
+ */
+export type SubmitVariables =
+  | { step: "email"; email: string }
+  | { step: "code"; email: string; token: string }
+  | { step: "second-factor"; code: string };
+
+/** The steps a submit can move the form on to. */
+export type NextStep = "code" | "second-factor";
+
+/**
+ * What the form should do next. Only the last of these means anyone is signed
+ * in: a code that was asked for, and a code that was right but is not yet enough,
+ * are both ordinary answers that leave the visitor without a session.
  */
 export type SubmitOutcome =
   /** `message` is null when the API sent none; the form translates one. */
   | { kind: "error"; message: string | null }
-  | { kind: "confirm-email" }
+  /** Asked for, not necessarily sent: the API answers every address alike. */
+  | { kind: "code-requested" }
+  | { kind: "second-factor-required" }
   | { kind: "signed-in" };
 
-export const submitCredentials = async (
-  mode: CredentialsMode,
+const failed = (error: string | null): SubmitOutcome => ({
+  kind: "error",
+  message: error,
+});
+
+export const submitStep = async (
   siteKey: string,
-  credentials: Credentials,
+  variables: SubmitVariables,
 ): Promise<SubmitOutcome> => {
-  if (mode === "login") {
-    const result = await signIn(siteKey, credentials);
+  if (variables.step === "email") {
+    const result = await requestCode(siteKey, { email: variables.email });
 
-    return result.ok
-      ? { kind: "signed-in" }
-      : { kind: "error", message: result.error };
+    return result.ok ? { kind: "code-requested" } : failed(result.error);
   }
 
-  const result = await signUp(siteKey, credentials);
+  if (variables.step === "code") {
+    const result = await verifyCode(siteKey, {
+      email: variables.email,
+      token: variables.token,
+    });
 
-  if (!result.ok) {
-    return { kind: "error", message: result.error };
+    if (!result.ok) {
+      return failed(result.error);
+    }
+
+    // The emailed code proved the address. An account with an authenticator
+    // enrolled has a session at this point, but not one the site will honour.
+    return result.data.mfaRequired
+      ? { kind: "second-factor-required" }
+      : { kind: "signed-in" };
   }
 
-  return result.data.confirmEmail
-    ? { kind: "confirm-email" }
-    : { kind: "signed-in" };
+  const result = await verifySecondFactor(siteKey, { code: variables.code });
+
+  return result.ok ? { kind: "signed-in" } : failed(result.error);
 };
 
 /**
@@ -45,12 +70,12 @@ export const submitCredentials = async (
  */
 export type SubmitMessage =
   | { text: string }
-  | { key: "confirm_email" | "request_failed" | "session_failed" };
+  | { key: "request_failed" | "session_failed" };
 
 /** What the form shows once a submit has resolved. */
 export type SubmitView =
   | { kind: "close" }
-  | { kind: "notice"; message: SubmitMessage }
+  | { kind: "step"; step: NextStep }
   | { kind: "error"; message: SubmitMessage };
 
 /**
@@ -59,9 +84,9 @@ export type SubmitView =
  *
  * `hasSession` is the point of this: a 200 means the API signed someone in, not
  * that this site can see them. Closing the dialog without one would drop the
- * visitor back on a nav that still says "Log in" with nothing said about why —
- * which happens both when the browser refused the cookie and when the account
- * is one of the API's but has no record on this site.
+ * visitor back on a nav that still offers to log them in with nothing said
+ * about why — which happens both when the browser refused the cookie and when
+ * the account is one of the API's but has no record on this site.
  */
 export const resolveSubmit = (
   outcome: SubmitOutcome,
@@ -76,9 +101,14 @@ export const resolveSubmit = (
     };
   }
 
-  // Nothing was signed in, so there is no session to look for.
-  if (outcome.kind === "confirm-email") {
-    return { kind: "notice", message: { key: "confirm_email" } };
+  // Nothing is signed in yet on either of these, so there is no session to
+  // look for — the form just moves on to the step that asks for the next code.
+  if (outcome.kind === "code-requested") {
+    return { kind: "step", step: "code" };
+  }
+
+  if (outcome.kind === "second-factor-required") {
+    return { kind: "step", step: "second-factor" };
   }
 
   return hasSession

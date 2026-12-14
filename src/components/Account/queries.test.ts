@@ -18,9 +18,9 @@ import {
   QueryObserver,
   notifyManager,
 } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
-import type { Account } from "@/lib/auth";
+import { type Account, createSiteAuth } from "@/lib/auth";
 
 import {
   accountQueryKey,
@@ -30,13 +30,25 @@ import {
 } from "./queries";
 
 const SITE = "sample";
-/** The submit that ends a sign-in for an account with no second factor. */
+/**
+ * The origin the template is served from. The SDK defaults these calls to the
+ * current one, which a browser resolves against the page and Node cannot
+ * resolve at all, so the tests name it.
+ */
+const ORIGIN = "https://site.test";
+const ME = `${ORIGIN}/api/v2/${SITE}/public/auth/me`;
+const SIGN_OUT = `${ORIGIN}/api/v2/${SITE}/public/auth/signout`;
+
+/** The submit that ends a sign-in. */
 const codeStep = {
   step: "code" as const,
   email: "someone@example.com",
   token: "123456",
 };
-const ada: Account = { name: "Ada Lovelace", roles: [{ name: "member" }] };
+const ada: Account = {
+  name: "Ada Lovelace",
+  roles: [{ id: "role-id", name: "member", access: {} }],
+};
 
 /** Whether the mocked API currently has a session for this visitor. */
 let signedIn = false;
@@ -48,30 +60,45 @@ const json = (body: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
+/** How v2 refuses a session read, which is what tells the two apart. */
+const noSession = () =>
+  json({ error: "Unauthorized", reason: "no_session" }, 401);
+const notOnSite = () =>
+  json({ error: "Forbidden", reason: "not_on_site" }, 403);
+
 /**
  * A stand-in for the API that answers `me` from `signedIn`, so a test can flip
  * the session the way a real sign-in does and see which answer the cache used.
  */
-const respond = (url: string): Response => {
-  if (url.includes("/public/me")) {
-    return json({ records: signedIn ? [ada] : [] });
-  }
+const respond = (url: string): Response =>
+  url === ME
+    ? signedIn
+      ? json(ada)
+      : noSession()
+    : json({ session: {}, user: { id: "user-id" } });
 
-  return json({ session: {}, user: { id: "user-id" } });
-};
+/**
+ * The auth binding under test, sending on a `fetch` this file controls.
+ *
+ * Rebuilt per test rather than once, because `requestedUrls` is what the
+ * assertions read and a binding outliving it would keep writing to the old one.
+ */
+let auth = createSiteAuth(SITE);
 
 const mockApi = (handler: (url: string) => Response = respond) => {
   requestedUrls = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string) => {
+  auth = createSiteAuth(SITE, {
+    basePath: ORIGIN,
+    fetch: (input) => {
+      const { url } = input as Request;
       requestedUrls.push(url);
+
       return Promise.resolve(handler(url));
-    }),
-  );
+    },
+  });
 };
 
-const meRequests = () => requestedUrls.filter((url) => url.includes("/me"));
+const meRequests = () => requestedUrls.filter((url) => url === ME);
 
 /**
  * Leaves the nav's session read open, the way a page still loading does, and
@@ -86,21 +113,22 @@ const withSessionReadInFlight = () => {
   const meResponses: Array<(response: Response) => void> = [];
 
   requestedUrls = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string) => {
+  auth = createSiteAuth(SITE, {
+    basePath: ORIGIN,
+    fetch: (input) => {
+      const { url } = input as Request;
       requestedUrls.push(url);
 
-      if (url.includes("/public/me")) {
+      if (url === ME) {
         return new Promise<Response>((resolve) => meResponses.push(resolve));
       }
 
       return Promise.resolve(json({ session: {}, user: { id: "user-id" } }));
-    }),
-  );
+    },
+  });
 
   const navRead = queryClient
-    .fetchQuery(accountQueryOptions(SITE))
+    .fetchQuery(accountQueryOptions(auth))
     .catch(() => null);
 
   return { navRead, meResponses };
@@ -157,7 +185,7 @@ const flushNotifications = () =>
  */
 const watchAccount = (client: QueryClient, record: () => void) => {
   const observer = new QueryObserver(client, {
-    ...accountQueryOptions(SITE),
+    ...accountQueryOptions(auth),
     // Only the cache writes are of interest here, not a fetch on subscribe.
     enabled: false,
   });
@@ -173,15 +201,11 @@ beforeEach(() => {
   mockApi();
 });
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
 describe("accountQueryOptions", () => {
   it("caches the session under a key of its own per site", async () => {
     signedIn = true;
 
-    await queryClient.fetchQuery(accountQueryOptions(SITE));
+    await queryClient.fetchQuery(accountQueryOptions(auth));
 
     expect(queryClient.getQueryData(accountQueryKey(SITE))).toEqual(ada);
     // Another site's visitors are a different session entirely.
@@ -191,8 +215,8 @@ describe("accountQueryOptions", () => {
   it("serves a second reader from the cache rather than the endpoint", async () => {
     // Every page has a nav, and the nav asks who is signed in; paying for `me`
     // on each of them is what the caching is here to avoid.
-    await queryClient.fetchQuery(accountQueryOptions(SITE));
-    await queryClient.fetchQuery(accountQueryOptions(SITE));
+    await queryClient.fetchQuery(accountQueryOptions(auth));
+    await queryClient.fetchQuery(accountQueryOptions(auth));
 
     expect(meRequests()).toHaveLength(1);
   });
@@ -202,14 +226,14 @@ describe("signInMutationOptions", () => {
   it("confirms a login against the endpoint, not the signed-out answer already cached", async () => {
     // The page loaded signed out, so that is what is in the cache. Reusing it
     // here would report a login that worked as one whose session did not stick.
-    await queryClient.fetchQuery(accountQueryOptions(SITE));
+    await queryClient.fetchQuery(accountQueryOptions(auth));
     expect(queryClient.getQueryData(accountQueryKey(SITE))).toBeNull();
 
     signedIn = true;
 
     const view = await runMutation(
       queryClient,
-      signInMutationOptions(queryClient, SITE),
+      signInMutationOptions(queryClient, auth),
       codeStep,
     );
 
@@ -221,7 +245,7 @@ describe("signInMutationOptions", () => {
 
     await runMutation(
       queryClient,
-      signInMutationOptions(queryClient, SITE),
+      signInMutationOptions(queryClient, auth),
       codeStep,
     );
 
@@ -244,7 +268,7 @@ describe("signInMutationOptions", () => {
 
     await runSubscribedMutation(
       queryClient,
-      signInMutationOptions(queryClient, SITE),
+      signInMutationOptions(queryClient, auth),
       codeStep,
       () => order.push("dialog closed"),
     );
@@ -264,7 +288,7 @@ describe("signInMutationOptions", () => {
 
     const view = runMutation(
       queryClient,
-      signInMutationOptions(queryClient, SITE),
+      signInMutationOptions(queryClient, auth),
       codeStep,
     );
 
@@ -273,8 +297,8 @@ describe("signInMutationOptions", () => {
 
     expect(meResponses).toHaveLength(2);
 
-    meResponses[0](json({ records: [] }));
-    meResponses[1](json({ records: [ada] }));
+    meResponses[0](noSession());
+    meResponses[1](json(ada));
 
     await expect(view).resolves.toEqual({ kind: "close" });
     expect(queryClient.getQueryData(accountQueryKey(SITE))).toEqual(ada);
@@ -289,26 +313,26 @@ describe("signInMutationOptions", () => {
 
     const view = runMutation(
       queryClient,
-      signInMutationOptions(queryClient, SITE),
+      signInMutationOptions(queryClient, auth),
       codeStep,
     );
     await flushNotifications();
 
-    meResponses[1](json({ records: [ada] }));
+    meResponses[1](json(ada));
     await expect(view).resolves.toEqual({ kind: "close" });
 
-    meResponses[0](json({ records: [] }));
+    meResponses[0](noSession());
     await flushNotifications();
 
     expect(queryClient.getQueryData(accountQueryKey(SITE))).toEqual(ada);
     await navRead;
   });
 
-  it("reports a login whose session did not stick rather than closing", async () => {
+  it("reports a login whose cookie did not stick rather than closing", async () => {
     // The API set a cookie the browser did not keep, so `me` still says nobody.
     const view = await runMutation(
       queryClient,
-      signInMutationOptions(queryClient, SITE),
+      signInMutationOptions(queryClient, auth),
       codeStep,
     );
 
@@ -318,19 +342,37 @@ describe("signInMutationOptions", () => {
     });
   });
 
+  it("names the account as the problem when the session is one this site has no record of", async () => {
+    // VenueCMS accounts are shared across every site it hosts. v2 answers 403
+    // with `not_on_site` for one signing in here, which is a different thing
+    // from a refused cookie and the one the visitor cannot fix. v1 could not
+    // tell the two apart, so the form used to guess — and guessed both.
+    mockApi((url) =>
+      url === ME ? notOnSite() : json({ session: {}, user: { id: "user-id" } }),
+    );
+
+    const view = await runMutation(
+      queryClient,
+      signInMutationOptions(queryClient, auth),
+      codeStep,
+    );
+
+    expect(view).toEqual({ kind: "error", message: { key: "not_on_site" } });
+  });
+
   it("takes a sign-in at its word when the confirmation read does not get through", async () => {
     // The API answered 200, so it set the cookie; a `me` that fails on the way
     // back proves nothing either way. "Check whether your browser is blocking
     // cookies" would be a guess, and the one it makes is wrong.
     mockApi((url) =>
-      url.includes("/public/me")
+      url === ME
         ? json({ error: "bad gateway" }, 502)
         : json({ session: {}, user: { id: "user-id" } }),
     );
 
     const view = await runMutation(
       queryClient,
-      signInMutationOptions(queryClient, SITE),
+      signInMutationOptions(queryClient, auth),
       codeStep,
     );
 
@@ -341,18 +383,15 @@ describe("signInMutationOptions", () => {
   });
 
   it("drops the cookie behind a sign-in this site cannot see", async () => {
-    // VenueCMS accounts are shared across every site it hosts, so signing in
-    // with one that has no record here answers 200 and sets a cookie while `me`
-    // reports nobody. Left in place that cookie is a live session the nav
-    // cannot see and the dialog offers no way to sign out of.
-    const view = await runMutation(
+    // Left in place that cookie is a live session the nav cannot see and the
+    // dialog offers no way to sign out of.
+    await runMutation(
       queryClient,
-      signInMutationOptions(queryClient, SITE),
+      signInMutationOptions(queryClient, auth),
       codeStep,
     );
 
-    expect(view).toEqual({ kind: "error", message: { key: "session_failed" } });
-    expect(requestedUrls).toContain(`/api/v2/${SITE}/public/auth/signout`);
+    expect(requestedUrls).toContain(SIGN_OUT);
   });
 
   it("leaves a confirmed session alone", async () => {
@@ -360,29 +399,29 @@ describe("signInMutationOptions", () => {
 
     await runMutation(
       queryClient,
-      signInMutationOptions(queryClient, SITE),
+      signInMutationOptions(queryClient, auth),
       codeStep,
     );
 
-    expect(requestedUrls).not.toContain(`/api/v2/${SITE}/public/auth/signout`);
+    expect(requestedUrls).not.toContain(SIGN_OUT);
   });
 
   it("passes a rejection back without going near the session", async () => {
     mockApi((url) =>
-      url.includes("/public/me")
-        ? json({ records: [] })
+      url === ME
+        ? noSession()
         : json({ error: "Invalid or expired code" }, 401),
     );
 
     const view = await runMutation(
       queryClient,
-      signInMutationOptions(queryClient, SITE),
+      signInMutationOptions(queryClient, auth),
       codeStep,
     );
 
     expect(view).toEqual({
       kind: "error",
-      message: { text: "Invalid or expired code" },
+      message: { key: "invalid_code" },
     });
     // Nothing was signed in, so there is no session to go looking for.
     expect(meRequests()).toHaveLength(0);
@@ -392,69 +431,29 @@ describe("signInMutationOptions", () => {
   it("moves on to the code without looking for a session", async () => {
     // Asking for a code signs nobody in, so there is nothing for `me` to say —
     // and asking anyway would sign out a session that is not there.
-    mockApi((url) =>
-      url.includes("/public/me")
-        ? json({ records: [] })
-        : json({ success: true }),
-    );
+    mockApi((url) => (url === ME ? noSession() : json({ success: true })));
 
     const view = await runMutation(
       queryClient,
-      signInMutationOptions(queryClient, SITE),
+      signInMutationOptions(queryClient, auth),
       { step: "email" as const, email: codeStep.email },
     );
 
     expect(view).toEqual({ kind: "step", step: "code" });
     expect(meRequests()).toHaveLength(0);
-    expect(requestedUrls).not.toContain(`/api/v2/${SITE}/public/auth/signout`);
-  });
-
-  it("asks for the authenticator code before believing the session", async () => {
-    // The emailed code was right, and the API set a cookie for it — but for an
-    // account with a second factor that session is only half-proved. Reading
-    // `me` here would either report it as signed in or, finding nobody, sign
-    // out the session the next step needs.
-    mockApi((url) =>
-      url.includes("/public/me")
-        ? json({ records: [ada] })
-        : json({ session: {}, user: { id: "user-id" }, mfaRequired: true }),
-    );
-
-    const view = await runMutation(
-      queryClient,
-      signInMutationOptions(queryClient, SITE),
-      codeStep,
-    );
-
-    expect(view).toEqual({ kind: "step", step: "second-factor" });
-    expect(meRequests()).toHaveLength(0);
-    expect(queryClient.getQueryData(accountQueryKey(SITE))).toBeUndefined();
-  });
-
-  it("confirms the session once the authenticator code clears", async () => {
-    signedIn = true;
-
-    const view = await runMutation(
-      queryClient,
-      signInMutationOptions(queryClient, SITE),
-      { step: "second-factor" as const, code: "654321" },
-    );
-
-    expect(view).toEqual({ kind: "close" });
-    expect(requestedUrls[0]).toBe(`/api/v2/${SITE}/public/auth/mfa/verify`);
-    expect(queryClient.getQueryData(accountQueryKey(SITE))).toEqual(ada);
+    expect(requestedUrls).not.toContain(SIGN_OUT);
   });
 });
 
 describe("signOutMutationOptions", () => {
   it("clears the cached session without re-reading it", async () => {
     signedIn = true;
-    await queryClient.fetchQuery(accountQueryOptions(SITE));
+    await queryClient.fetchQuery(accountQueryOptions(auth));
     requestedUrls = [];
 
     await runMutation(
       queryClient,
-      signOutMutationOptions(queryClient, SITE),
+      signOutMutationOptions(queryClient, auth),
       undefined,
     );
 
@@ -471,14 +470,14 @@ describe("signOutMutationOptions", () => {
     // the menu would come down before the callback was delivered and the
     // visitor would be left signed out on a dialog showing the log-in form.
     signedIn = true;
-    await queryClient.fetchQuery(accountQueryOptions(SITE));
+    await queryClient.fetchQuery(accountQueryOptions(auth));
 
     const order: string[] = [];
     const unwatch = watchAccount(queryClient, () => order.push("nav"));
 
     await runSubscribedMutation(
       queryClient,
-      signOutMutationOptions(queryClient, SITE),
+      signOutMutationOptions(queryClient, auth),
       undefined,
       () => order.push("dialog closed"),
     );
@@ -499,13 +498,13 @@ describe("signOutMutationOptions", () => {
 
     await runMutation(
       queryClient,
-      signOutMutationOptions(queryClient, SITE),
+      signOutMutationOptions(queryClient, auth),
       undefined,
     );
 
     expect(queryClient.getQueryData(accountQueryKey(SITE))).toBeNull();
 
-    meResponses[0](json({ records: [ada] }));
+    meResponses[0](json(ada));
     await flushNotifications();
 
     expect(queryClient.getQueryData(accountQueryKey(SITE))).toBeNull();
@@ -516,13 +515,13 @@ describe("signOutMutationOptions", () => {
     // Reporting a sign-out that did not happen would leave a live session
     // behind a nav that says there is none.
     signedIn = true;
-    await queryClient.fetchQuery(accountQueryOptions(SITE));
+    await queryClient.fetchQuery(accountQueryOptions(auth));
     mockApi(() => json({ error: "Could not sign out" }, 500));
 
     await expect(
       runMutation(
         queryClient,
-        signOutMutationOptions(queryClient, SITE),
+        signOutMutationOptions(queryClient, auth),
         undefined,
       ),
     ).rejects.toThrow("Could not sign out");

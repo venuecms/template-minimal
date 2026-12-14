@@ -16,7 +16,7 @@ import type { ReactNode } from "react";
 import { renderToReadableStream } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Account } from "@/lib/auth";
+import { type Account, createSiteAuth } from "@/lib/auth";
 
 import messages from "../../lib/i18n/dictionaries/en.json";
 import { NavMenuDesktop } from "./NavMenuDesktop";
@@ -45,7 +45,7 @@ vi.mock("../Account/provider", () => ({
   useAccount: () => ({
     account: state.account,
     isLoading: state.isLoading,
-    siteKey: "sample",
+    auth: createSiteAuth("sample"),
   }),
 }));
 
@@ -100,7 +100,10 @@ describe("NavMenuDesktop", () => {
   });
 
   it("shows the signed-in visitor's name instead of the log-in label", async () => {
-    state.account = { name: "Ada Lovelace", roles: [{ name: "member" }] };
+    state.account = {
+      name: "Ada Lovelace",
+      roles: [{ id: "role-id", name: "member", access: {} }],
+    };
 
     const html = await render(
       <NavMenuDesktop showSearch={false} showLogin={true}>

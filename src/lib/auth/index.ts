@@ -1,193 +1,101 @@
 /**
- * Browser-side calls to the VenueCMS auth endpoints.
+ * The account feature's transport: the SDK's public auth calls, bound to this
+ * site.
  *
- * These all go through the relative `/api/*` paths that `src/proxy.ts` rewrites
- * onto the VenueCMS app, which matters for two reasons: the proxy attaches this
- * site's API key, and — because the rewrite keeps the browser on this site's
- * origin — the Supabase session cookies the API sets come back scoped to this
- * domain. That is what keeps a visitor signed in across requests, so nothing in
- * a sign-in response needs to be stored by the template.
+ * This used to be hand-rolled `fetch` against the auth endpoints, for a reason
+ * that has since been fixed rather than gone away: the client the rest of
+ * `@venuecms/sdk-next` configures is built for cached server reads — it points
+ * at `app.venuecms.com`, sends `Authorization: Bearer ${VENUE_API_KEY}` and
+ * revalidates every 60s — and each of those breaks a browser login. So the SDK
+ * puts auth behind its own entry point, which builds a client of its own:
+ * same-origin, unauthenticated, `no-store`. Importing it does not pull the
+ * other one in.
+ *
+ * Same-origin is what the template needs. These calls go to the relative
+ * `/api/*` paths that `src/proxy.ts` rewrites onto VenueCMS, and because the
+ * rewrite keeps the browser on this site's origin, the Supabase session cookies
+ * the API sets come back scoped to this domain. That is what keeps a visitor
+ * signed in across requests, so nothing in a sign-in response needs storing.
  *
  * Signing in is by emailed one-time code only: there is no password anywhere in
  * here, and so nothing to reset.
  */
-import type { PublicSignOutResponse } from "@venuecms/sdk-next";
+import type { PublicSession } from "@venuecms/sdk-next";
+import {
+  type AuthFailureReason,
+  type AuthRequestOptions,
+  createAuth,
+} from "@venuecms/sdk-next/auth";
 
 /**
- * A signed-in visitor, as reported by the site's `me` endpoint.
+ * A signed-in visitor's account on this site.
  *
  * `name` is whatever the account carries, which for one created through public
- * signup is the email address it was created with. It can also be empty, so
- * callers label an empty name rather than treating it as no session — having a
- * record at all is what makes a visitor signed in.
+ * signup is the email address it was created with. The API declares it
+ * nullable, so callers label a nameless account rather than treating it as no
+ * session — having a record at all is what makes a visitor signed in.
  */
-export type Account = {
-  name: string;
-  roles: Array<{ name: string }>;
-};
+export type Account = PublicSession;
+
+/** The SDK's auth calls, with this site's key bound into them. */
+export type SiteAuth = ReturnType<typeof createAuth> & { siteKey: string };
 
 /**
- * What verifying an emailed code answers with. `mfaRequired` is set when the
- * account has an authenticator app enrolled: the code proved the address, and
- * the session is not usable until `verifySecondFactor` has cleared it too.
+ * Binds the auth calls to one site.
+ *
+ * `siteKey` rides along with them because the one thing the template still needs
+ * it for is the cache key the session lives under, and taking it off the binding
+ * is what stops the key and the requests disagreeing about which site they are
+ * for.
+ *
+ * `options` is how tests reach these: the SDK's default `basePath` is the
+ * current origin, which is the right answer in a browser and no answer at all
+ * where there is no origin to resolve a relative URL against.
  */
-export type CodeVerification = {
-  mfaRequired?: boolean;
-};
+export const createSiteAuth = (
+  siteKey: string,
+  options: Pick<AuthRequestOptions, "basePath" | "fetch"> = {},
+): SiteAuth => ({ siteKey, ...createAuth({ siteKey, ...options }) });
 
 /**
- * The auth endpoints answer a failure with a human-readable `error` string
- * rather than throwing, so callers get one shape to branch on. `error` is null
- * when the failure produced no message to show — a dropped connection, or a
- * body the API did not fill in — and the caller supplies a translated one.
+ * The two refusals that mean this site has no session to show.
+ *
+ * Both leave the visitor without an account here, but only the first means they
+ * can fix it by logging in: `not_on_site` is a session the API does honour, for
+ * an account with no record on *this* site — VenueCMS accounts span every site
+ * it hosts — so the credentials will keep working and the session will keep not
+ * counting. Which of the two it is only matters to someone who has just tried;
+ * to the nav they are the same answer.
  */
-export type AuthResult<TData> =
-  | { ok: true; data: TData }
-  | { ok: false; error: string | null };
+export type NoAccountReason = "no_session" | "not_on_site";
 
-const isErrorBody = (value: unknown): value is { error: string } =>
-  typeof value === "object" &&
-  value !== null &&
-  "error" in value &&
-  typeof value.error === "string";
-
-const isNamed = (value: unknown): value is { name: string } =>
-  typeof value === "object" &&
-  value !== null &&
-  "name" in value &&
-  typeof value.name === "string";
+export const isNoAccountReason = (
+  reason: AuthFailureReason,
+): reason is NoAccountReason =>
+  reason === "no_session" || reason === "not_on_site";
 
 /**
- * Normalises a `me` record, defaulting the name and roles a site may not set.
- * Only a record that is not an object at all counts as no account.
+ * Resolves to the signed-in visitor, or null when this site has no session.
+ *
+ * Rejects rather than answering null for everything else, because those two
+ * outcomes are not interchangeable: a null that meant "the read did not get
+ * through" would be acted on as "nobody is signed in", and a sign-in that could
+ * not be confirmed would be shown to the visitor as a browser that refused the
+ * cookie. Callers decide what an unanswered question means; this only answers
+ * the ones it can.
  */
-const toAccount = (value: unknown): Account | null => {
-  if (typeof value !== "object" || value === null) {
+export const readAccount = async (auth: SiteAuth): Promise<Account | null> => {
+  const result = await auth.getSession();
+
+  if (result.ok) {
+    return result.data;
+  }
+
+  if (isNoAccountReason(result.reason)) {
     return null;
   }
 
-  const name = isNamed(value) ? value.name : "";
-  const roles =
-    "roles" in value && Array.isArray(value.roles)
-      ? value.roles.filter(isNamed)
-      : [];
-
-  return { name, roles };
-};
-
-/**
- * The API's `{ error }` message, or null when it did not send one — the caller
- * translates a generic message in that case rather than showing English here.
- */
-const readError = async (response: Response): Promise<string | null> => {
-  const body: unknown = await response.json().catch(() => null);
-
-  return isErrorBody(body) ? body.error : null;
-};
-
-const authUrl = (siteKey: string, action: string) =>
-  `/api/v2/${encodeURIComponent(siteKey)}/public/auth/${action}`;
-
-const postJson = async <TData>(
-  url: string,
-  body?: Record<string, unknown>,
-): Promise<AuthResult<TData>> => {
-  // A dropped connection or an unparseable body has to come back as a result
-  // the form can render, which is why nothing here rejects: the mutation that
-  // wraps these keeps its error state for an API that refused, and a thrown
-  // network failure would be indistinguishable from one.
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body ?? {}),
-    });
-
-    if (!response.ok) {
-      return { ok: false, error: await readError(response) };
-    }
-
-    // A success with nothing in it is still a success; only the status says
-    // whether the call worked.
-    const data: unknown = await response.json().catch(() => null);
-
-    return { ok: true, data: (data ?? {}) as TData };
-  } catch {
-    return { ok: false, error: null };
-  }
-};
-
-/**
- * Asks for a one-time code to be emailed.
- *
- * There is no separate sign-up call: the API mails a code to an address it has
- * an account for on this site, and to a new one only where the site has opted
- * into public signups. It answers the same either way, so a success here means
- * "asked", not "sent" — the form must not claim a code is on its way.
- */
-export const requestCode = (siteKey: string, { email }: { email: string }) =>
-  postJson<{ success?: boolean }>(authUrl(siteKey, "otp"), { email });
-
-/**
- * Trades the emailed code for a session. The address rides along because the
- * code is only meaningful against the one it was sent to.
- */
-export const verifyCode = (
-  siteKey: string,
-  { email, token }: { email: string; token: string },
-) =>
-  postJson<CodeVerification>(authUrl(siteKey, "otp/verify"), { email, token });
-
-/**
- * Clears the second factor for the session `verifyCode` just started. Takes
- * only the authenticator code: which factor it answers is the API's to work
- * out from the session cookie, not something the browser should be naming.
- */
-export const verifySecondFactor = (
-  siteKey: string,
-  { code }: { code: string },
-) => postJson<Record<string, never>>(authUrl(siteKey, "mfa/verify"), { code });
-
-export const signOut = (siteKey: string) =>
-  postJson<PublicSignOutResponse>(authUrl(siteKey, "signout"));
-
-/**
- * Resolves to the signed-in visitor, or null when there is no session.
- *
- * On v1 because v2 has no `me`; it answers 200 with an empty `records` rather
- * than a 401, so an empty list is the signed-out signal.
- *
- * The one call here that rejects rather than reporting a failure, because this
- * is the one whose two outcomes are not interchangeable: a null that meant "the
- * read did not get through" would be acted on as "nobody is signed in", and a
- * sign-in that could not be confirmed would be shown to the visitor as a
- * browser that refused the cookie. Callers decide what an unanswered question
- * means; this only answers the ones it can.
- */
-export const getAccount = async (siteKey: string): Promise<Account | null> => {
-  const response = await fetch(
-    `/api/v1/${encodeURIComponent(siteKey)}/public/me`,
-    // Whose session this is depends on a cookie, so a cached copy could
-    // report the previous visitor — including after they signed out.
-    { cache: "no-store" },
+  throw new Error(
+    `Session lookup failed with ${result.reason} (${result.status})`,
   );
-
-  if (!response.ok) {
-    throw new Error(`Session lookup failed with ${response.status}`);
-  }
-
-  const body: unknown = await response.json();
-
-  if (
-    typeof body !== "object" ||
-    body === null ||
-    !("records" in body) ||
-    !Array.isArray(body.records)
-  ) {
-    throw new Error("Session lookup answered with an unrecognised body");
-  }
-
-  const [account] = body.records;
-
-  return toAccount(account);
 };

@@ -9,11 +9,11 @@ import { signOutMutationOptions } from "./queries";
 /** What a signed-in visitor sees in the dialog. */
 export const AccountMenu = ({ onSignedOut }: { onSignedOut: () => void }) => {
   const t = useTranslations("account");
-  const { account, siteKey } = useAccount();
+  const { account, auth } = useAccount();
   const queryClient = useQueryClient();
 
   const { mutate, isPending, isError } = useMutation(
-    signOutMutationOptions(queryClient, siteKey),
+    signOutMutationOptions(queryClient, auth),
   );
 
   const handleSignOut = () => {

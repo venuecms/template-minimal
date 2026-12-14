@@ -1,268 +1,143 @@
 /**
- * The auth calls, pinned at the network boundary.
+ * What the SDK's auth calls go out as, and what a session read comes back as.
  *
- * Everything here is a thin wrapper over `fetch`, so what is worth holding still
- * is the part a caller cannot see: which URL each one hits, what goes in the
- * body — never a password — and how a failure turns into something the form
- * can render. The paths matter because they are relative on purpose: `src/proxy.ts`
- * only rewrites `/api/*`, and only a rewrite keeps the session cookie on this
- * site's origin.
+ * The calls themselves are the SDK's to get right and are tested there; what is
+ * worth holding still here is the part this template is responsible for — that
+ * these go to the site's own origin with no API key on them, which is what lets
+ * the session cookie land on this domain, and that `readAccount` keeps the
+ * difference between "nobody is signed in" and "nobody answered".
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import {
-  getAccount,
-  requestCode,
-  signOut,
-  verifyCode,
-  verifySecondFactor,
-} from "./index";
+import { createSiteAuth, readAccount } from "./index";
 
-const jsonResponse = (body: unknown, status = 200) =>
+const SITE = "sample";
+/**
+ * Stands in for the origin the template is served from. The SDK's default is a
+ * relative path, which a browser resolves against the current page and Node
+ * cannot resolve at all, so these tests name one.
+ */
+const ORIGIN = "https://site.test";
+
+const ada = {
+  name: "Ada Lovelace",
+  roles: [{ id: "role-id", name: "member", access: { events: 1 } }],
+};
+
+const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json" },
   });
 
-const mockFetch = (response: Response) => {
-  const fetchMock = vi.fn(() => Promise.resolve(response));
-  vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
+/** The requests the SDK sent, in order. */
+let requests: Request[] = [];
+
+const authWith = (respond: (request: Request) => Response) => {
+  requests = [];
+
+  return createSiteAuth(SITE, {
+    basePath: ORIGIN,
+    fetch: (input) => {
+      const request = input as Request;
+      requests.push(request);
+
+      return Promise.resolve(respond(request));
+    },
+  });
 };
 
-/** A `fetch` that rejects the way an offline browser does. */
-const mockOffline = () =>
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
-  );
+const lastBody = async () =>
+  JSON.parse(await requests[requests.length - 1].clone().text()) as unknown;
 
-/** The (url, init) pair the code under test handed to `fetch`. */
-const requestOf = (fetchMock: ReturnType<typeof mockFetch>) => {
-  const [url, init] = fetchMock.mock.calls[0] as unknown as [
-    string,
-    RequestInit | undefined,
-  ];
-  return { url, init };
-};
+describe("createSiteAuth", () => {
+  it("sends each call to this site's own public auth path", async () => {
+    const auth = authWith(() => json({ success: true }));
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
+    await auth.requestOtp({ email: "someone@example.com" });
+    await auth.verifyOtp({ email: "someone@example.com", token: "123456" });
+    await auth.signOut();
 
-describe("requestCode", () => {
-  it("posts the address to the site-scoped v2 endpoint", async () => {
-    const fetchMock = mockFetch(jsonResponse({ success: true }));
-
-    const result = await requestCode("sample", {
-      email: "someone@example.com",
-    });
-
-    const { url, init } = requestOf(fetchMock);
-    expect(url).toBe("/api/v2/sample/public/auth/otp");
-    expect(init?.method).toBe("POST");
-    // The address and nothing else: there is no password to send, and whether
-    // an unknown address may sign up is the site's setting, not the form's.
-    expect(JSON.parse(String(init?.body))).toEqual({
-      email: "someone@example.com",
-    });
-    expect(result).toEqual({ ok: true, data: { success: true } });
+    expect(requests.map((request) => request.url)).toEqual([
+      `${ORIGIN}/api/v2/${SITE}/public/auth/otp`,
+      `${ORIGIN}/api/v2/${SITE}/public/auth/otp/verify`,
+      `${ORIGIN}/api/v2/${SITE}/public/auth/signout`,
+    ]);
   });
 
-  it("surfaces the API's message when it will not take the request", async () => {
-    mockFetch(jsonResponse({ error: "Too many requests" }, 429));
+  it("reads the session from v2, not the v1 endpoint this replaced", async () => {
+    // v2 `me` is what distinguishes "no session" from "a session with no record
+    // on this site"; v1 answered 200 with an empty list to both.
+    const auth = authWith(() => json(ada));
 
-    expect(
-      await requestCode("sample", { email: "someone@example.com" }),
-    ).toEqual({ ok: false, error: "Too many requests" });
+    await auth.getSession();
+
+    expect(requests[0].url).toBe(`${ORIGIN}/api/v2/${SITE}/public/auth/me`);
+  });
+
+  it("never sends a password, or this site's API key", async () => {
+    // The key is a server-side secret: the proxy adds it on the way through, and
+    // a call that carried one from the browser would be handing it to every
+    // visitor. Signing in is by emailed code, so there is no password either.
+    const auth = authWith(() => json({ success: true }));
+
+    await auth.requestOtp({ email: "someone@example.com" });
+
+    expect(await lastBody()).toEqual({ email: "someone@example.com" });
+    expect(requests[0].headers.get("Authorization")).toBeNull();
+  });
+
+  it("never serves a session read from a cache", async () => {
+    // Whose session this is depends on a cookie, so a cached copy could report
+    // the previous visitor — including after they signed out.
+    const auth = authWith(() => json(ada));
+
+    await auth.getSession();
+
+    expect(requests[0].cache).toBe("no-store");
   });
 });
 
-describe("verifyCode", () => {
-  const attempt = { email: "someone@example.com", token: "123456" };
+describe("readAccount", () => {
+  it("answers the signed-in visitor", async () => {
+    const auth = authWith(() => json(ada));
 
-  it("posts the code with the address it was sent to", async () => {
-    const fetchMock = mockFetch(
-      jsonResponse({
-        session: { access_token: "a", refresh_token: "r" },
-        user: { id: "user-id", email: "someone@example.com" },
-      }),
+    expect(await readAccount(auth)).toEqual(ada);
+  });
+
+  it("answers null when nobody is signed in", async () => {
+    const auth = authWith(() =>
+      json({ error: "Unauthorized", reason: "no_session" }, 401),
     );
 
-    const result = await verifyCode("sample", attempt);
-
-    const { url, init } = requestOf(fetchMock);
-    expect(url).toBe("/api/v2/sample/public/auth/otp/verify");
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual(attempt);
-    expect(result).toEqual({
-      ok: true,
-      data: expect.objectContaining({
-        user: { id: "user-id", email: "someone@example.com" },
-      }),
-    });
+    expect(await readAccount(auth)).toBeNull();
   });
 
-  it("surfaces the API's message on a rejected code", async () => {
-    mockFetch(jsonResponse({ error: "Invalid or expired code" }, 401));
-
-    expect(await verifyCode("sample", attempt)).toEqual({
-      ok: false,
-      error: "Invalid or expired code",
-    });
-  });
-
-  it("reports a failure with no message when the body is not JSON", async () => {
-    // A gateway between the browser and the API can answer with HTML. There is
-    // no message to show, and inventing an English one here would bypass the
-    // dictionaries — so the form is told to supply its own.
-    mockFetch(new Response("<html>nope</html>", { status: 502 }));
-
-    expect(await verifyCode("sample", attempt)).toEqual({
-      ok: false,
-      error: null,
-    });
-  });
-
-  it("returns a failure rather than throwing when the request never lands", async () => {
-    // A dropped connection is one of the outcomes the form renders, and the
-    // mutation above this reserves its error state for an API that refused.
-    // Rejecting here would make the two indistinguishable.
-    mockOffline();
-
-    expect(await verifyCode("sample", attempt)).toEqual({
-      ok: false,
-      error: null,
-    });
-  });
-
-  it("treats an empty success body as a success", async () => {
-    // Only the status says whether the call worked; a 2xx with nothing in it
-    // must not be reported to the visitor as a failure.
-    mockFetch(new Response(null, { status: 204 }));
-
-    expect(await signOut("sample")).toEqual({ ok: true, data: {} });
-  });
-
-  it("escapes the site key into the path", async () => {
-    const fetchMock = mockFetch(jsonResponse({ session: {}, user: {} }));
-
-    await verifyCode("a site", attempt);
-
-    expect(requestOf(fetchMock).url).toBe(
-      "/api/v2/a%20site/public/auth/otp/verify",
-    );
-  });
-});
-
-describe("verifySecondFactor", () => {
-  it("posts the authenticator code and nothing that names a factor", async () => {
-    // Which factor the code answers is read off the session server-side; a
-    // factor id supplied by the browser would be one more thing to trust.
-    const fetchMock = mockFetch(jsonResponse({ success: true }));
-
-    const result = await verifySecondFactor("sample", { code: "654321" });
-
-    const { url, init } = requestOf(fetchMock);
-    expect(url).toBe("/api/v2/sample/public/auth/mfa/verify");
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual({ code: "654321" });
-    expect(result.ok).toBe(true);
-  });
-
-  it("surfaces the API's message on a rejected code", async () => {
-    mockFetch(jsonResponse({ error: "Invalid code" }, 401));
-
-    expect(await verifySecondFactor("sample", { code: "000000" })).toEqual({
-      ok: false,
-      error: "Invalid code",
-    });
-  });
-});
-
-describe("signOut", () => {
-  it("posts to the signout endpoint with no credentials", async () => {
-    const fetchMock = mockFetch(jsonResponse({ success: true }));
-
-    const result = await signOut("sample");
-
-    const { url, init } = requestOf(fetchMock);
-    expect(url).toBe("/api/v2/sample/public/auth/signout");
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual({});
-    expect(result).toEqual({ ok: true, data: { success: true } });
-  });
-});
-
-describe("getAccount", () => {
-  it("reads the first record out of the me endpoint", async () => {
-    const fetchMock = mockFetch(
-      jsonResponse({
-        records: [{ name: "Ada", roles: [{ name: "member" }] }],
-      }),
+  it("answers null for a session this site has no record of", async () => {
+    // The visitor holds a session the API honours, for an account belonging to
+    // another of the sites it hosts. There is no account to name here, so the
+    // nav offers the log-in form the same way it does to a stranger.
+    const auth = authWith(() =>
+      json({ error: "Forbidden", reason: "not_on_site" }, 403),
     );
 
-    const account = await getAccount("sample");
-
-    expect(requestOf(fetchMock).url).toBe("/api/v1/sample/public/me");
-    expect(account).toEqual({ name: "Ada", roles: [{ name: "member" }] });
+    expect(await readAccount(auth)).toBeNull();
   });
 
-  it("reports no account when the visitor has no session", async () => {
-    // The endpoint answers 200 with an empty list rather than a 401, so an empty
-    // `records` is the signed-out signal.
-    mockFetch(jsonResponse({ records: [] }));
+  it("rejects rather than reporting nobody when the read fails", async () => {
+    // Answering null here would show a visitor who is signed in a nav that
+    // offers to log them in, and one who just signed in a browser that refused
+    // their cookie.
+    const auth = authWith(() => json({ error: "unavailable" }, 503));
 
-    expect(await getAccount("sample")).toBeNull();
+    await expect(readAccount(auth)).rejects.toThrow("unavailable");
   });
 
-  it("rejects rather than reporting no account when the request fails", async () => {
-    // Unlike the calls above, this one's failure is not an answer: reported as
-    // a null it would be acted on as a visitor who is signed out, and a
-    // sign-in confirmed against it would be shown as a refused cookie.
-    mockFetch(jsonResponse({ error: "boom" }, 500));
+  it("rejects when a 200 is not a session record", async () => {
+    // `{"error":"Not Found"}` is an object too. Defaulting the fields it does
+    // not have would turn it into a signed-in visitor with no name and no roles.
+    const auth = authWith(() => json({ error: "Not Found" }));
 
-    await expect(getAccount("sample")).rejects.toThrow("500");
-  });
-
-  it("rejects when the endpoint answers with something unrecognisable", async () => {
-    // Same reason: a body with no `records` in it says nothing about whether
-    // this visitor has a session.
-    mockFetch(jsonResponse({ unexpected: true }));
-
-    await expect(getAccount("sample")).rejects.toThrow();
-  });
-
-  it("defaults roles so callers can list them unconditionally", async () => {
-    mockFetch(jsonResponse({ records: [{ name: "Ada" }] }));
-
-    expect(await getAccount("sample")).toEqual({ name: "Ada", roles: [] });
-  });
-
-  it("still reports an account when the record has no name", async () => {
-    // Signing up through the site sets no name, and reading that as "no
-    // session" would leave the visitor permanently unable to appear logged in.
-    mockFetch(jsonResponse({ records: [{ roles: [{ name: "member" }] }] }));
-
-    expect(await getAccount("sample")).toEqual({
-      name: "",
-      roles: [{ name: "member" }],
-    });
-  });
-
-  it("rejects when the request never lands", async () => {
-    mockOffline();
-
-    await expect(getAccount("sample")).rejects.toThrow();
-  });
-
-  it("does not let a cached copy answer for the session", async () => {
-    // Which visitor this is comes from a cookie, so a reused response could
-    // report someone who has since signed out.
-    const fetchMock = mockFetch(jsonResponse({ records: [] }));
-
-    await getAccount("sample");
-
-    expect(requestOf(fetchMock).init).toMatchObject({ cache: "no-store" });
+    await expect(readAccount(auth)).rejects.toThrow();
   });
 });

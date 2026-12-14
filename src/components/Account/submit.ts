@@ -1,76 +1,84 @@
-import { requestCode, verifyCode, verifySecondFactor } from "@/lib/auth";
+import type { AuthFailure } from "@venuecms/sdk-next/auth";
+
+import type { NoAccountReason, SiteAuth } from "@/lib/auth";
 
 /**
- * One submit of the sign-in form. Signing in takes two of these, or three for
- * an account with an authenticator app: the address, the code emailed to it,
- * and then the authenticator's own code.
+ * One submit of the sign-in form. Signing in takes two of these: the address,
+ * and the code emailed to it.
  */
 export type SubmitVariables =
   | { step: "email"; email: string }
-  | { step: "code"; email: string; token: string }
-  | { step: "second-factor"; code: string };
+  | { step: "code"; email: string; token: string };
 
 /** The steps a submit can move the form on to. */
-export type NextStep = "code" | "second-factor";
+export type NextStep = "code";
 
 /**
- * What the form should do next. Only the last of these means anyone is signed
- * in: a code that was asked for, and a code that was right but is not yet enough,
- * are both ordinary answers that leave the visitor without a session.
+ * What a submit answered with. Only the last of these means anyone is signed
+ * in: a code that was asked for is an ordinary answer that leaves the visitor
+ * without a session.
  */
 export type SubmitOutcome =
-  /** `message` is null when the API sent none; the form translates one. */
-  | { kind: "error"; message: string | null }
+  /** The SDK's refusal, which carries why as well as what the API said. */
+  | { kind: "error"; failure: AuthFailure }
   /** Asked for, not necessarily sent: the API answers every address alike. */
   | { kind: "code-requested" }
-  | { kind: "second-factor-required" }
   | { kind: "signed-in" };
 
-const failed = (error: string | null): SubmitOutcome => ({
-  kind: "error",
-  message: error,
-});
-
 export const submitStep = async (
-  siteKey: string,
+  auth: SiteAuth,
   variables: SubmitVariables,
 ): Promise<SubmitOutcome> => {
   if (variables.step === "email") {
-    const result = await requestCode(siteKey, { email: variables.email });
+    const result = await auth.requestOtp({ email: variables.email });
 
-    return result.ok ? { kind: "code-requested" } : failed(result.error);
+    return result.ok
+      ? { kind: "code-requested" }
+      : { kind: "error", failure: result };
   }
 
-  if (variables.step === "code") {
-    const result = await verifyCode(siteKey, {
-      email: variables.email,
-      token: variables.token,
-    });
+  const result = await auth.verifyOtp({
+    email: variables.email,
+    token: variables.token,
+  });
 
-    if (!result.ok) {
-      return failed(result.error);
-    }
-
-    // The emailed code proved the address. An account with an authenticator
-    // enrolled has a session at this point, but not one the site will honour.
-    return result.data.mfaRequired
-      ? { kind: "second-factor-required" }
-      : { kind: "signed-in" };
-  }
-
-  const result = await verifySecondFactor(siteKey, { code: variables.code });
-
-  return result.ok ? { kind: "signed-in" } : failed(result.error);
+  return result.ok ? { kind: "signed-in" } : { kind: "error", failure: result };
 };
 
 /**
+ * Whether a sign-in the API accepted actually left this site with a session,
+ * and when it did not, which of the two reasons it was.
+ */
+export type SessionConfirmation = "confirmed" | NoAccountReason;
+
+/**
+ * A submit resolved as far as it can be, which for the one outcome that signs
+ * somebody in means after the session has been checked.
+ *
+ * The check is part of the outcome rather than a second argument because it is
+ * only ever meaningful for `signed-in` — the other two sign nobody in, so there
+ * is nothing to confirm and no value to pass.
+ */
+export type SubmitResult =
+  | Exclude<SubmitOutcome, { kind: "signed-in" }>
+  | { kind: "signed-in"; confirmation: SessionConfirmation };
+
+/**
  * Either the API's own words or a key into the `account` dictionary. The API
- * answers in English only, so its message is passed through as-is; everything
- * the template says for itself stays translatable.
+ * answers in English only, so its message is passed through where it is the
+ * most specific thing available; everything the template says for itself stays
+ * translatable.
  */
 export type SubmitMessage =
   | { text: string }
-  | { key: "request_failed" | "session_failed" };
+  | {
+      key:
+        | "invalid_code"
+        | "too_many_attempts"
+        | "request_failed"
+        | "session_failed"
+        | "not_on_site";
+    };
 
 /** What the form shows once a submit has resolved. */
 export type SubmitView =
@@ -79,39 +87,61 @@ export type SubmitView =
   | { kind: "error"; message: SubmitMessage };
 
 /**
- * Turns a submit outcome into what the form does, given whether re-reading the
- * session actually found one.
+ * Turns a refusal into something to show.
  *
- * `hasSession` is the point of this: a 200 means the API signed someone in, not
- * that this site can see them. Closing the dialog without one would drop the
- * visitor back on a nav that still offers to log them in with nothing said
- * about why — which happens both when the browser refused the cookie and when
- * the account is one of the API's but has no record on this site.
+ * Two of the SDK's reasons are translated rather than passed through, and they
+ * are the two a visitor is actually expected to hit: a mistyped or expired code,
+ * and too many tries. Those are refusals of the visitor's own doing, which they
+ * should read in their own language. The rest keep the API's message, which says
+ * more about an unexpected refusal than a generic line would, and fall back to a
+ * translated one where it sent none — a dropped connection, or a body the API
+ * did not fill in.
  */
-export const resolveSubmit = (
-  outcome: SubmitOutcome,
-  hasSession: boolean,
-): SubmitView => {
-  if (outcome.kind === "error") {
-    return {
-      kind: "error",
-      message: outcome.message
-        ? { text: outcome.message }
-        : { key: "request_failed" },
-    };
+const readFailure = ({ reason, error }: AuthFailure): SubmitMessage => {
+  if (reason === "invalid_code") {
+    return { key: "invalid_code" };
   }
 
-  // Nothing is signed in yet on either of these, so there is no session to
-  // look for — the form just moves on to the step that asks for the next code.
-  if (outcome.kind === "code-requested") {
+  if (reason === "rate_limited") {
+    return { key: "too_many_attempts" };
+  }
+
+  return error ? { text: error } : { key: "request_failed" };
+};
+
+/**
+ * Turns a resolved submit into what the form does.
+ *
+ * The confirmation is the point of this: a 200 means the API signed someone in,
+ * not that this site can see them. Closing the dialog without a session would
+ * drop the visitor back on a nav that still offers to log them in with nothing
+ * said about why — and the two reasons it can happen need different things said.
+ * A cookie the browser refused is the visitor's to fix; an account with no
+ * record on this site is not, and telling them to check their cookie settings
+ * sends them after the wrong thing.
+ */
+export const resolveSubmit = (result: SubmitResult): SubmitView => {
+  if (result.kind === "error") {
+    return { kind: "error", message: readFailure(result.failure) };
+  }
+
+  // Nothing is signed in yet, so there is no session to look for — the form
+  // just moves on to the step that asks for the code.
+  if (result.kind === "code-requested") {
     return { kind: "step", step: "code" };
   }
 
-  if (outcome.kind === "second-factor-required") {
-    return { kind: "step", step: "second-factor" };
+  if (result.confirmation === "confirmed") {
+    return { kind: "close" };
   }
 
-  return hasSession
-    ? { kind: "close" }
-    : { kind: "error", message: { key: "session_failed" } };
+  return {
+    kind: "error",
+    message: {
+      key:
+        result.confirmation === "not_on_site"
+          ? "not_on_site"
+          : "session_failed",
+    },
+  };
 };

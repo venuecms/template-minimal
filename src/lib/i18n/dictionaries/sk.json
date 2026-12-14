@@ -69,12 +69,13 @@
     "different_email": "Použiť iný e-mail",
     "no_code": "Nedostali ste kód?",
     "resend_code": "Poslať nový",
-    "second_factor": "Kód z autentifikátora",
-    "second_factor_hint": "Zadajte kód zo svojej autentifikačnej aplikácie.",
     "close": "Zavrieť",
     "loading": "Načítava sa…",
     "signout_failed": "Odhlásenie sa nepodarilo. Skúste to znova.",
     "request_failed": "Niečo sa pokazilo. Skúste to znova.",
-    "session_failed": "Tejto stránke sa nepodarilo potvrdiť konto. Skontrolujte, či váš prehliadač povoľuje súbory cookie a či konto patrí k tejto stránke."
+    "session_failed": "Tejto stránke sa nepodarilo potvrdiť konto. Skontrolujte, či váš prehliadač povoľuje súbory cookie.",
+    "invalid_code": "Kód nie je správny alebo mu vypršala platnosť. Skontrolujte ho alebo si vyžiadajte nový.",
+    "too_many_attempts": "Príliš veľa pokusov. Chvíľu počkajte a skúste to znova.",
+    "not_on_site": "Toto konto nemá prístup k tejto stránke."
   }
 }

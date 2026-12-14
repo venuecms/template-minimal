@@ -69,12 +69,13 @@
     "different_email": "Andere E-Mail-Adresse verwenden",
     "no_code": "Keinen Code erhalten?",
     "resend_code": "Neuen Code senden",
-    "second_factor": "Authenticator-Code",
-    "second_factor_hint": "Gib den Code aus deiner Authenticator-App ein.",
     "close": "Schließen",
     "loading": "Wird geladen…",
     "signout_failed": "Abmelden fehlgeschlagen. Bitte versuche es erneut.",
     "request_failed": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
-    "session_failed": "Diese Website konnte das Konto nicht bestätigen. Prüfe, ob dein Browser Cookies erlaubt und ob das Konto zu dieser Website gehört."
+    "session_failed": "Diese Website konnte das Konto nicht bestätigen. Prüfe, ob dein Browser Cookies erlaubt.",
+    "invalid_code": "Der Code stimmt nicht oder ist abgelaufen. Prüfe ihn oder fordere einen neuen an.",
+    "too_many_attempts": "Zu viele Versuche. Bitte warte einen Moment und versuche es erneut.",
+    "not_on_site": "Dieses Konto hat keinen Zugriff auf diese Website."
   }
 }

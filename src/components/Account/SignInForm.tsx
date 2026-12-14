@@ -52,6 +52,11 @@ export const SignInForm = ({
         if (result.kind === "close") {
           onSignedIn();
         } else if (result.kind === "step") {
+          // "Send a new one" resolves here too, from the code step it is
+          // already on, and whatever is in the field is the code the mail just
+          // on its way has invalidated. Left there, the next submit sends a
+          // value the visitor never re-entered and is told it is wrong.
+          setCode("");
           setStep(result.step);
         }
       },

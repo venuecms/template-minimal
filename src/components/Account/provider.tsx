@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { PropsWithChildren, createContext, useContext, useMemo } from "react";
 
-import type { Account } from "@/lib/auth";
+import { type Account, type SiteAuth, createSiteAuth } from "@/lib/auth";
 
 import { accountQueryOptions } from "./queries";
 
@@ -12,7 +12,12 @@ interface AccountContextType {
   account: Account | null;
   /** True until the first `me` answer lands, so the trigger can stay quiet. */
   isLoading: boolean;
-  siteKey: string;
+  /**
+   * The auth calls bound to this site, for the forms behind the trigger. Shared
+   * from here so the dialog signs in and out against the same site this read
+   * asked about, and carries the `siteKey` those two cache under.
+   */
+  auth: SiteAuth;
 }
 
 const AccountContext = createContext<AccountContextType | undefined>(undefined);
@@ -29,10 +34,14 @@ export const AccountProvider = ({
    */
   enabled: boolean;
 }>) => {
+  // One binding for the lifetime of the site rather than one per call, so the
+  // read here and the forms behind the trigger send on the same client.
+  const auth = useMemo(() => createSiteAuth(siteKey), [siteKey]);
+
   // Reading only: signing in and out write the new session into this same entry
   // themselves, so there is nothing here to refresh on their behalf.
   const { data, isPending } = useQuery({
-    ...accountQueryOptions(siteKey),
+    ...accountQueryOptions(auth),
     enabled,
   });
 
@@ -42,9 +51,9 @@ export const AccountProvider = ({
       // A disabled query never resolves, which would otherwise read as
       // "loading" forever.
       isLoading: enabled && isPending,
-      siteKey,
+      auth,
     }),
-    [data, enabled, isPending, siteKey],
+    [data, enabled, isPending, auth],
   );
 
   return (

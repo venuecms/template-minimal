@@ -7,10 +7,14 @@ import type { Account } from "@/lib/auth";
 
 import { dialogTitle, readLabel, triggerLabel } from "./labels";
 
-const ada: Account = { name: "Ada Lovelace", roles: [{ name: "member" }] };
+const member = { id: "role-id", name: "member", access: {} };
+
+const ada: Account = { name: "Ada Lovelace", roles: [member] };
 /** Public signup names the account after the address it was created with. */
 const signedUp: Account = { name: "someone@example.com", roles: [] };
-const nameless: Account = { name: "", roles: [{ name: "member" }] };
+/** The API declares `name` nullable, and sends an empty one too. */
+const nameless: Account = { name: null, roles: [member] };
+const blank: Account = { name: "", roles: [member] };
 
 describe("triggerLabel", () => {
   it("names the signed-in visitor", () => {
@@ -24,6 +28,9 @@ describe("triggerLabel", () => {
 
   it("falls back to the generic label for an account with no name", () => {
     expect(triggerLabel({ account: nameless, isLoading: false })).toEqual({
+      key: "account",
+    });
+    expect(triggerLabel({ account: blank, isLoading: false })).toEqual({
       key: "account",
     });
   });

@@ -69,12 +69,13 @@
     "different_email": "Usar otro correo electrónico",
     "no_code": "¿No recibiste un código?",
     "resend_code": "Enviar uno nuevo",
-    "second_factor": "Código del autenticador",
-    "second_factor_hint": "Introduce el código de tu aplicación de autenticación.",
     "close": "Cerrar",
     "loading": "Cargando…",
     "signout_failed": "No se pudo cerrar sesión. Inténtalo de nuevo.",
     "request_failed": "Algo salió mal. Inténtalo de nuevo.",
-    "session_failed": "Este sitio no pudo confirmar la cuenta. Comprueba que tu navegador permita cookies y que la cuenta pertenezca a este sitio."
+    "session_failed": "Este sitio no pudo confirmar la cuenta. Comprueba que tu navegador permita cookies.",
+    "invalid_code": "Ese código no es correcto o ha caducado. Revísalo o pide uno nuevo.",
+    "too_many_attempts": "Demasiados intentos. Espera un momento e inténtalo de nuevo.",
+    "not_on_site": "Esa cuenta no tiene acceso a este sitio."
   }
 }

@@ -9,11 +9,10 @@ import { useAccount } from "./provider";
 import { signInMutationOptions } from "./queries";
 import { type SubmitMessage, type SubmitVariables } from "./submit";
 
-type Step = "email" | "code" | "second-factor";
+type Step = "email" | "code";
 
 /**
- * Signing in by emailed one-time code: the address, then the code sent to it,
- * then — for an account with an authenticator app — that app's code as well.
+ * Signing in by emailed one-time code: the address, then the code sent to it.
  *
  * There is no password, and so no separate sign-up screen either: a site that
  * takes signups creates the account off the same code, and the API will not
@@ -26,7 +25,7 @@ export const SignInForm = ({
   onSignedIn: () => void;
 }) => {
   const t = useTranslations("account");
-  const { siteKey } = useAccount();
+  const { auth } = useAccount();
   const queryClient = useQueryClient();
 
   const [step, setStep] = useState<Step>("email");
@@ -38,7 +37,7 @@ export const SignInForm = ({
     reset,
     data: view,
     isPending,
-  } = useMutation(signInMutationOptions(queryClient, siteKey));
+  } = useMutation(signInMutationOptions(queryClient, auth));
 
   const error: SubmitMessage | null =
     view?.kind === "error" ? view.message : null;
@@ -53,8 +52,10 @@ export const SignInForm = ({
         if (result.kind === "close") {
           onSignedIn();
         } else if (result.kind === "step") {
-          // One field serves both codes, so the emailed one must not be left
-          // sitting in it when the authenticator's is asked for.
+          // "Send a new one" resolves here too, from the code step it is
+          // already on, and whatever is in the field is the code the mail just
+          // on its way has invalidated. Left there, the next submit sends a
+          // value the visitor never re-entered and is told it is wrong.
           setCode("");
           setStep(result.step);
         }
@@ -65,14 +66,10 @@ export const SignInForm = ({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    const token = code.trim();
-
     submit(
       step === "email"
         ? { step, email: email.trim() }
-        : step === "code"
-          ? { step, email: email.trim(), token }
-          : { step, code: token },
+        : { step, email: email.trim(), token: code.trim() },
     );
   };
 
@@ -116,12 +113,9 @@ export const SignInForm = ({
       ) : (
         <div className="flex flex-col gap-1">
           <label className="text-sm" htmlFor="account-code">
-            {step === "code" ? t("code") : t("second_factor")}
+            {t("code")}
           </label>
           <Input
-            // Remounted per step so the browser does not offer the emailed
-            // code back as a suggestion for the authenticator's.
-            key={step}
             id="account-code"
             className="h-10 px-3 tracking-widest"
             type="text"
@@ -141,9 +135,7 @@ export const SignInForm = ({
             required
           />
           <p className="text-sm text-muted" id="account-code-hint">
-            {step === "code"
-              ? t("code_hint", { email: email.trim() })
-              : t("second_factor_hint")}
+            {t("code_hint", { email: email.trim() })}
           </p>
         </div>
       )}

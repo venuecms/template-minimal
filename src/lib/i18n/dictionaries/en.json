@@ -69,12 +69,13 @@
     "different_email": "Use a different email",
     "no_code": "Didn’t get a code?",
     "resend_code": "Send a new one",
-    "second_factor": "Authenticator code",
-    "second_factor_hint": "Enter the code from your authenticator app.",
     "close": "Close",
     "loading": "Loading…",
     "signout_failed": "Could not sign out. Please try again.",
     "request_failed": "Something went wrong. Please try again.",
-    "session_failed": "This site could not confirm the account. Check that your browser allows cookies, and that the account belongs to this site."
+    "session_failed": "This site could not confirm the account. Check that your browser allows cookies.",
+    "invalid_code": "That code is not right, or it has expired. Check it, or ask for a new one.",
+    "too_many_attempts": "Too many attempts. Please wait a moment and try again.",
+    "not_on_site": "That account does not have access to this site."
   }
 }

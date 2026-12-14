@@ -69,12 +69,13 @@
     "different_email": "Brug en anden e-mail",
     "no_code": "Har du ikke fået en kode?",
     "resend_code": "Send en ny",
-    "second_factor": "Kode fra godkendelsesapp",
-    "second_factor_hint": "Indtast koden fra din godkendelsesapp.",
     "close": "Luk",
     "loading": "Indlæser…",
     "signout_failed": "Kunne ikke logge ud. Prøv igen.",
     "request_failed": "Noget gik galt. Prøv igen.",
-    "session_failed": "Dette website kunne ikke bekræfte kontoen. Tjek, at din browser tillader cookies, og at kontoen hører til dette website."
+    "session_failed": "Dette website kunne ikke bekræfte kontoen. Tjek, at din browser tillader cookies.",
+    "invalid_code": "Koden er forkert, eller den er udløbet. Tjek den, eller bed om en ny.",
+    "too_many_attempts": "For mange forsøg. Vent et øjeblik, og prøv igen.",
+    "not_on_site": "Den konto har ikke adgang til dette website."
   }
 }

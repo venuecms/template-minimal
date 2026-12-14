@@ -14,9 +14,10 @@
  */
 import type { QueryClient } from "@tanstack/react-query";
 
-import { type Account, getAccount, signOut } from "@/lib/auth";
+import { type SiteAuth, isNoAccountReason, readAccount } from "@/lib/auth";
 
 import {
+  type SessionConfirmation,
   type SubmitVariables,
   type SubmitView,
   resolveSubmit,
@@ -36,14 +37,14 @@ export const accountQueryKey = (siteKey: string) =>
  * is no cache here to outlast the visitor it belongs to — and the request itself
  * sends `no-store`, which is what stops an HTTP cache from doing that either.
  */
-export const accountQueryOptions = (siteKey: string) => ({
-  queryKey: accountQueryKey(siteKey),
-  queryFn: () => getAccount(siteKey),
+export const accountQueryOptions = (auth: SiteAuth) => ({
+  queryKey: accountQueryKey(auth.siteKey),
+  queryFn: () => readAccount(auth),
 });
 
 /**
  * Reads `me` with the cookie a sign-in just set, and leaves the answer in the
- * cache for the nav. Resolves to whether the visitor has a session.
+ * cache for the nav.
  *
  * Deliberately a bare read rather than `fetchQuery`: React Query hands a second
  * caller the request a query already has in flight, which here would be the
@@ -52,16 +53,23 @@ export const accountQueryOptions = (siteKey: string) => ({
  * request first is also what stops its stale answer landing on top of the
  * session written here.
  */
-const confirmSession = async (queryClient: QueryClient, siteKey: string) => {
-  const queryKey = accountQueryKey(siteKey);
+const confirmSession = async (
+  queryClient: QueryClient,
+  auth: SiteAuth,
+): Promise<SessionConfirmation> => {
+  const queryKey = accountQueryKey(auth.siteKey);
 
   await queryClient.cancelQueries({ queryKey });
 
-  let account: Account | null;
+  const result = await auth.getSession();
 
-  try {
-    account = await getAccount(siteKey);
-  } catch {
+  if (result.ok) {
+    queryClient.setQueryData(queryKey, result.data);
+
+    return "confirmed";
+  }
+
+  if (!isNoAccountReason(result.reason)) {
     // A read that did not get through says nothing about whether the cookie
     // stuck, and the API answered 200 — so take the sign-in at its word rather
     // than telling the visitor their browser refused it. Nothing is written
@@ -70,49 +78,47 @@ const confirmSession = async (queryClient: QueryClient, siteKey: string) => {
     // the form would sit disabled through all of it.
     void queryClient.invalidateQueries({ queryKey });
 
-    return true;
+    return "confirmed";
   }
 
-  queryClient.setQueryData(queryKey, account);
+  queryClient.setQueryData(queryKey, null);
 
-  if (!account) {
-    // Either the browser refused the cookie, or it kept one this site cannot
-    // use: VenueCMS accounts are shared across every site it hosts, and signing
-    // in with one that has no record here succeeds while `me` reports nobody.
-    // Clearing it covers both — otherwise that second visitor is left holding a
-    // live session the nav cannot see and the dialog offers no way to drop.
-    await signOut(siteKey);
-  }
+  // Either the browser refused the cookie, or it kept one this site cannot use.
+  // Clearing it covers both — otherwise that second visitor is left holding a
+  // live session the nav cannot see and the dialog offers no way to drop.
+  await auth.signOut();
 
-  return !!account;
+  return result.reason;
 };
 
 /**
  * One step of signing in, resolved all the way to what the form should show.
  *
  * The outcome is the mutation's data rather than a rejection: moving on to the
- * next code is an ordinary answer to render, and a refusal carries the API's
- * own words, which a thrown `Error` would flatten into a message
- * indistinguishable from a translatable one.
+ * next code is an ordinary answer to render, and a refusal carries the API's own
+ * words, which a thrown `Error` would flatten into a message indistinguishable
+ * from a translatable one.
  */
 export const signInMutationOptions = (
   queryClient: QueryClient,
-  siteKey: string,
+  auth: SiteAuth,
 ) => ({
-  mutationKey: [...accountQueryKey(siteKey), "signIn"],
+  mutationKey: [...accountQueryKey(auth.siteKey), "signIn"],
   mutationFn: async (variables: SubmitVariables): Promise<SubmitView> => {
-    const outcome = await submitStep(siteKey, variables);
+    const outcome = await submitStep(auth, variables);
 
     // A 200 says the API set the session cookie, not that the browser kept it,
     // so a sign-in is only believed once `me` reports it. That read doubles as
-    // the cache update, so the nav needs no second request. The steps before
-    // the last one sign nobody in, and are not worth asking about.
-    const hasSession =
+    // the cache update, so the nav needs no second request. Asking for a code
+    // signs nobody in, and is not worth asking about.
+    return resolveSubmit(
       outcome.kind === "signed-in"
-        ? await confirmSession(queryClient, siteKey)
-        : false;
-
-    return resolveSubmit(outcome, hasSession);
+        ? {
+            ...outcome,
+            confirmation: await confirmSession(queryClient, auth),
+          }
+        : outcome,
+    );
   },
 });
 
@@ -122,11 +128,11 @@ export const signInMutationOptions = (
  */
 export const signOutMutationOptions = (
   queryClient: QueryClient,
-  siteKey: string,
+  auth: SiteAuth,
 ) => ({
-  mutationKey: [...accountQueryKey(siteKey), "signOut"],
+  mutationKey: [...accountQueryKey(auth.siteKey), "signOut"],
   mutationFn: async () => {
-    const result = await signOut(siteKey);
+    const result = await auth.signOut();
 
     if (!result.ok) {
       throw new Error(result.error ?? "Sign out failed");
@@ -136,7 +142,9 @@ export const signOutMutationOptions = (
     // read in flight was sent while the session was still live, and React Query
     // writes whatever a request resolves with regardless of what reached the
     // cache meanwhile — so it would put the signed-out visitor's name back.
-    await queryClient.cancelQueries({ queryKey: accountQueryKey(siteKey) });
+    await queryClient.cancelQueries({
+      queryKey: accountQueryKey(auth.siteKey),
+    });
 
     return result.data;
   },
@@ -144,6 +152,6 @@ export const signOutMutationOptions = (
     // The response that just arrived is the one that cleared the session
     // cookie, so there is nothing left to find out; re-reading `me` would only
     // spend a round-trip confirming what the 200 already said.
-    queryClient.setQueryData(accountQueryKey(siteKey), null);
+    queryClient.setQueryData(accountQueryKey(auth.siteKey), null);
   },
 });

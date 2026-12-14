@@ -69,12 +69,13 @@
     "different_email": "Använd en annan e-postadress",
     "no_code": "Fick du ingen kod?",
     "resend_code": "Skicka en ny",
-    "second_factor": "Kod från autentiseringsapp",
-    "second_factor_hint": "Ange koden från din autentiseringsapp.",
     "close": "Stäng",
     "loading": "Läser in…",
     "signout_failed": "Kunde inte logga ut. Försök igen.",
     "request_failed": "Något gick fel. Försök igen.",
-    "session_failed": "Den här webbplatsen kunde inte bekräfta kontot. Kontrollera att din webbläsare tillåter cookies och att kontot hör till den här webbplatsen."
+    "session_failed": "Den här webbplatsen kunde inte bekräfta kontot. Kontrollera att din webbläsare tillåter cookies.",
+    "invalid_code": "Koden stämmer inte, eller så har den gått ut. Kontrollera den eller begär en ny.",
+    "too_many_attempts": "För många försök. Vänta en stund och försök igen.",
+    "not_on_site": "Det kontot har inte åtkomst till den här webbplatsen."
   }
 }
